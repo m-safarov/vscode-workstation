@@ -261,6 +261,40 @@ try {
     $bootstrapFunction = $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Invoke-Bootstrap' }
     Assert-True ($bootstrapFunction.Extent.Text.IndexOf('Connect-GitHubOnce') -lt $bootstrapFunction.Extent.Text.IndexOf('Sync-Source')) 'GitHub sign-in must run before downloading the workstation source'
 
+    & {
+        $authorFunctions = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            @('Parse-GitHubIdentityJson', 'Set-GitHubDefaultAuthor', 'Invoke-Native', 'Invoke-NativeStdout') -contains $_.Name })
+        foreach ($function in $authorFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }
+        function Write-Line {}
+        function Write-Ok {}
+        $previousGit = $script:git
+        $previousGlobal = $env:GIT_CONFIG_GLOBAL
+        try {
+            $script:git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+            $env:GIT_CONFIG_GLOBAL = Join-Path $testRoot 'git-author-settings'
+            [IO.File]::WriteAllText($env:GIT_CONFIG_GLOBAL, '', $utf8)
+            $author = Parse-GitHubIdentityJson '{"id":42,"login":"fixture-user","name":"Fixture User"}'
+            Set-GitHubDefaultAuthor $author
+            Assert-True ((& $script:git config --global --get user.name) -ceq 'Fixture User') 'A new terminal uses the verified full GitHub author name'
+            Assert-True ((& $script:git config --global --get user.email) -ceq '42+fixture-user@users.noreply.github.com') 'A new terminal uses the accounts GitHub address'
+            $original = [IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL)
+            Set-GitHubDefaultAuthor $author
+            Assert-True ([IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL) -ceq $original) 'Repeated setup leaves the global Git author stable'
+            & $script:git config --global user.name 'fixture-user'
+            Set-GitHubDefaultAuthor $author
+            Assert-True ((& $script:git config --global --get user.name) -ceq 'Fixture User') 'A stored login used as Git author is upgraded to the full name for the same account'
+            & $script:git config --global user.name 'Other Person'
+            & $script:git config --global user.email 'other@example.invalid'
+            $other = [IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL)
+            Set-GitHubDefaultAuthor $author
+            Assert-True ([IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL) -ceq $other) 'A deliberately configured global Git identity must be preserved'
+        } finally {
+            $script:git = $previousGit
+            if ($null -eq $previousGlobal) { Remove-Item Env:GIT_CONFIG_GLOBAL -ErrorAction SilentlyContinue }
+            else { $env:GIT_CONFIG_GLOBAL = $previousGlobal }
+        }
+    }
+
     $stableIde = New-Ide '1.149.0' -Commit 'fd90a6deb0'
     $olderLayout = New-Ide '1.120.0'
     $insiders = New-Ide '1.150.0' -ApplicationName 'code-insiders'

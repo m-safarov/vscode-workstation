@@ -947,6 +947,32 @@ function Save-GitHubAccount([pscustomobject]$Identity) {
     } finally { [IO.File]::Delete($temporary) }
 }
 
+function Set-GitHubDefaultAuthor([pscustomobject]$Identity) {
+    $name = Invoke-NativeStdout $script:git @('config', '--global', '--get', 'user.name')
+    $email = Invoke-NativeStdout $script:git @('config', '--global', '--get', 'user.email')
+    if ($name.Code -notin @(0, 1) -or $email.Code -notin @(0, 1)) { throw 'Git could not read the global author settings.' }
+    if (($name.Text -and $name.Text -notin @($Identity.login, $Identity.name)) -or
+        ($email.Text -and $email.Text -ne $Identity.email)) {
+        Write-Line '  Existing global Git author kept. Git Branch Panel uses the verified GitHub CLI account.'
+        return
+    }
+    if (-not $email.Text) {
+        $saved = Invoke-Native $script:git @('config', '--global', '--', 'user.email', $Identity.email)
+        if ($saved.Code -ne 0) { throw 'Git could not save the GitHub author email.' }
+    }
+    if ($name.Text -cne $Identity.name) {
+        $saved = Invoke-Native $script:git @('config', '--global', '--', 'user.name', $Identity.name)
+        if ($saved.Code -ne 0) {
+            if (-not $email.Text) {
+                $currentEmail = Invoke-NativeStdout $script:git @('config', '--global', '--get', 'user.email')
+                if ($currentEmail.Text -ceq $Identity.email) { $null = Invoke-Native $script:git @('config', '--global', '--unset', 'user.email', [regex]::Escape($Identity.email)) }
+            }
+            throw 'Git could not save the GitHub author name.'
+        }
+    }
+    Write-Ok "Terminal Git author: $($Identity.name) (@$($Identity.login))."
+}
+
 function Connect-GitHubOnce {
     $gh = Find-GitHubCli
     if (-not $gh) {
@@ -1296,7 +1322,10 @@ function Invoke-Bootstrap {
 
     Write-Step $next 'Install the VS Code Workstation profile'
     if (-not (Test-ReadyToRun)) { return 3 }
-    if ($connectedGitHub) { Save-GitHubAccount $connectedGitHub }
+    if ($connectedGitHub) {
+        Set-GitHubDefaultAuthor $connectedGitHub
+        Save-GitHubAccount $connectedGitHub
+    }
     $arguments = @($entry, 'install', '--quiet-completion') + @(if ($CleanExtensions) { '--clean-extensions', '--reset-profile' } else { '--apply-profile' }) + @(if ($Name) { '--name', $Name })
     if ($ExtensionProfile -ne 'full') { $arguments += @('--extension-profile', $ExtensionProfile) }
     $install = Invoke-Logged 'install' $arguments

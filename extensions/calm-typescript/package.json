@@ -2,7 +2,7 @@
   "name": "calm-typescript",
   "displayName": "Calm TypeScript",
   "publisher": "workstation",
-  "version": "3.5.3",
+  "version": "3.5.4",
   "description": "Спокойные ошибки JS/TS, плавный курсор и мягкая подсветка после Ctrl+S.",
   "license": "MIT",
   "engines": {

@@ -95,6 +95,22 @@ async function run(){
     progress('[aster-editor] studio flow ok');
     const rgbColor=hex=>'rgb('+[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(', ')+')';
     const background=theme=>rgbColor(theme.colors['editor.background']);
+    const {usesDiagnosticHue}=require('../extensions/aster-appearance/color.cjs');
+    const ordinaryNames=['Workspace','name','message','render','count','About'];
+    const renderedNames=()=>connection.evaluate(`(() => [...document.querySelectorAll('.view-line span')]
+      .filter(node => !node.children.length && ${JSON.stringify(ordinaryNames)}.includes(node.textContent.trim()))
+      .map(node => ({ name: node.textContent.trim(), color: getComputedStyle(node).color })))()`);
+    const checkRenderedNames=async theme=>{
+      let names;
+      await waitFor(async()=>{
+        names=await renderedNames();
+        return ordinaryNames.every(name=>names.some(item=>item.name===name))&&names.every(({color})=>{
+          const hex='#'+(color.match(/\d+/g)||[]).slice(0,3).map(value=>Number(value).toString(16).padStart(2,'0')).join('');
+          return /^#[0-9a-f]{6}$/.test(hex)&&!usesDiagnosticHue(hex);
+        });
+      },'ordinary identifiers have distinct colours from diagnostics in '+theme,10000);
+      return names;
+    };
     const renderedJsx=()=>connection.evaluate(`(() => {
       const line = [...document.querySelectorAll('.view-line')].find(item => item.textContent.replaceAll('\u00a0', ' ').includes('const page = <About'));
       const tag = [...(line?.querySelectorAll('span') || [])].find(node => !node.children.length && node.textContent === 'About');
@@ -120,10 +136,11 @@ async function run(){
       catch(error){ throw new Error(error.message+': rendered '+comment+', expected '+expectedComment+', colorTheme '+vscode.workspace.getConfiguration().get('workbench.colorTheme')+', active kind '+vscode.window.activeColorTheme.kind+', tokens '+JSON.stringify(vscode.workspace.getConfiguration().get('editor.tokenColorCustomizations'))); }
       const expectedJsx=rgbColor(item.roles.component);
       await waitFor(async()=>await renderedJsx()===expectedJsx,'real TSX component in '+item.name,10000);
+      const ordinary=await checkRenderedNames(item.name);
       if(!previous&&['One Dark Pro','Latte Mist'].includes(item.name)){
         await connection.screenshot(path.join(path.dirname(process.env.WORKSTATION_EDITOR_RESULT),'jsx-'+item.name.toLowerCase().replaceAll(' ','-')+'.png'));
       }
-      result.themes.push({name:item.name,expected:rgb,actual,comment,expectedComment,jsx:expectedJsx,kind:vscode.window.activeColorTheme.kind,appliedThroughAster:true});
+      result.themes.push({name:item.name,expected:rgb,actual,comment,expectedComment,jsx:expectedJsx,ordinary,kind:vscode.window.activeColorTheme.kind,appliedThroughAster:true});
       progress('[aster-editor] theme',item.name,'took',Date.now()-themeStarted,'ms');
     }
     progress('[aster-editor] all',palettes.length,'palettes rendered from the real renderer');
@@ -320,7 +337,7 @@ async function run(){
       await vscode.workspace.getConfiguration().update('workbench.colorTheme',option.value,vscode.ConfigurationTarget.Global);
       const expected=rgbColor(swatches.builtinSwatch(option,vscode.extensions.all).component);
       await waitFor(async()=>await renderedJsx()===expected,'native TSX component in '+option.value,10000);
-      result.nativeJsx.push({theme:option.value,color:expected});
+      result.nativeJsx.push({theme:option.value,color:expected,ordinary:await checkRenderedNames(option.value)});
     }
     await vscode.workspace.getConfiguration().update('workbench.colorTheme','Aster One Dark Pro',vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand('extension.open','workstation.aster-appearance');

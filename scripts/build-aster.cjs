@@ -4,7 +4,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../extensions/aster-appearance');
 const palettes = require('../extensions/aster-appearance/palettes.cjs');
 const registry = require('./aster-color-registry.json');
-const {blend,contrast,readable,jsxInk,JSX_TAG_SCOPES,commentColor,greenComment,toOklch,fromOklch,luminance} = require('../extensions/aster-appearance/color.cjs');
+const {blend,contrast,readable,regularInk,jsxInk,JSX_TAG_SCOPES,commentColor,greenComment,toOklch,fromOklch,luminance} = require('../extensions/aster-appearance/color.cjs');
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g,'-');
 const known = new Set(registry.registry);
 
@@ -92,9 +92,9 @@ const towardText = bg => luminance(bg) < 0.18 ? 1 : -1;
 
 // The same hue, moved in lightness (towards the text side), colourfulness and
 // hue, then kept readable on the background.
-function shade(color, bg, { lightness = 0, chroma = 1, hue = 0, min = 4.6, cap = 1 } = {}) {
+function shade(color, bg, { lightness = 0, chroma = 1, hue = 0, min = 4.6, cap = 1, string = false } = {}) {
   const [L, C, H] = toOklch(color);
-  return readable(fromOklch(L + lightness * towardText(bg), Math.min(cap, C * chroma), H + hue), bg, min);
+  return regularInk(fromOklch(L + lightness * towardText(bg), Math.min(cap, C * chroma), H + hue), bg, min, string);
 }
 
 // No name stays in the plain text colour. Where the theme a palette follows
@@ -160,14 +160,14 @@ function roleColors(p) {
   if (missing.length) throw new Error('Palette is missing code colours: ' + missing.join(', '));
   const fg = readable(text, [bg, surface], 7), cap = MAX_CHROMA[type];
   const ink = (color, options = {}) => shade(color.toLowerCase(), bg, { cap, ...options });
-  const base = nameColors(Object.fromEntries(Object.entries(source).map(([role, color]) => [role, ink(color)])), fg, bg, text);
+  const base = nameColors(Object.fromEntries(Object.entries(source).map(([role, color]) => [role, ink(color, { string: role === 'string' })])), fg, bg, text);
   const [, commentChroma] = toOklch(source.comment);
   const key = separate({ keyword: base.keyword, string: base.string, functionCall: base.func, type: base.type,
     comment: ink(source.comment, { chroma: Math.max(1, 0.05 / Math.max(commentChroma, 0.001)), min: 5 }), variable: base.variable }, bg);
   const roles = {
     ...key,
     storage: shade(key.keyword, bg, { lightness: -0.04, chroma: 0.8 }),
-    functionDeclaration: shade(key.functionCall, bg, { lightness: 0.05, cap }),
+    functionDeclaration: coloured(bg, [{ lightness: 0.05, cap }, { lightness: -0.05, cap }], key.functionCall),
     method: shade(key.functionCall, bg, { hue: 22, cap }),
     variableDeclaration: coloured(bg, [{ lightness: 0.05, cap }, { lightness: -0.05, cap }], key.variable),
     parameter: base.parameter, property: base.property, tag: base.tag,
@@ -256,7 +256,7 @@ function workbenchColors(p, fg, roles) {
   const border = blend(surface,fg,dark?.13:.15), strong = blend(bg,fg,dark?.3:.34);
   const raised = dark ? blend(bg,fg,.05) : blend(bg,'#ffffff',.6), input = dark ? blend(bg,fg,.075) : blend(bg,'#ffffff',.8);
   const hover = fg+(dark?'14':'10'), selection = accent+(dark?'38':'2b'), quiet = accent+(dark?'20':'18');
-  const error = roles.invalid, warning = dark?'#e6ca82':'#795811', success = string, info = accent;
+  const error = roles.invalid, warning = dark?'#efa76a':'#9a4f13', success = string, info = accent;
   const shadow = dark?'#00000066':'#00000024';
   const colors = {};
   const set = (keys,value) => keys.trim().split(/\s+/).forEach(k => colors[k] = value);

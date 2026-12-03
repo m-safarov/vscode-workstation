@@ -1,11 +1,11 @@
 {
   "capturedBy": "VS Code Stable 1.149.0 x64 on Windows, isolated profiles",
   "captureDate": "2026-12-04",
-  "source": "Native VS Code screenshots from isolated migration and 4.0.2 regression checks",
+  "source": "Native VS Code screenshots from isolated migration and 4.0.3 regression checks",
   "files": [
     {
       "file": "vscode-first-entry.png",
-      "sha256": "a02d7c764a213fc558c524f17dc0e224c085fdb5c01e7c113c9c1c39b9817345"
+      "sha256": "590f0bdeebea8b6b2249fdb7deb12986f59a219e9c856bd98571340776aa10df"
     },
     {
       "file": "vscode-google-right.png",

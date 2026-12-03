@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { contrast, readable, jsxInk, JSX_TAG_SCOPES, commentColor, toOklch } = require('./color.cjs');
+const { readable, regularInk, usesDiagnosticHue, jsxInk, JSX_TAG_SCOPES, commentColor, toOklch } = require('./color.cjs');
 
 const SECTIONS = [{ name: 'Стартовые темы VS Code' }, { name: 'Тёмные', kind: 'dark' }, { name: 'Светлые', kind: 'light' }];
 
@@ -109,13 +109,13 @@ function builtinTheme(option, extensions = []) {
   return null;
 }
 
-// Native themes keep their other colours. Comments always carry real colour
-// at 5:1; other code colours are lifted only when they read below 4.6:1.
+// Native themes keep their readable, non-diagnostic syntax colours. Comments use 5:1 contrast.
 const READABLE_RULE = 'Aster Atelier · readable';
 const COMMENT_SCOPES = ['comment', 'punctuation.definition.comment', 'comment.block.documentation',
   'comment.block.documentation punctuation.definition.comment', 'storage.type.class.jsdoc',
   'punctuation.definition.block.tag.jsdoc', 'variable.other.jsdoc', 'entity.name.type.instance.jsdoc'];
 const isComment = scope => /(?:^|[.\s])comment(?:[.\s]|$)|jsdoc/.test(scope);
+const isDiagnostic = scope => /(?:^|\s)(?:invalid|markup\.deleted)(?:[.\s]|$)/.test(scope);
 function builtinComment(theme, kind, background) {
   const source = hex(semanticColor(theme.semanticTokenColors || {}, 'comment'))
     || hex(scopeColor(theme.tokenColors || [], SCOPES.comment)) || (kind === 'light' ? '#008000' : '#6a9955');
@@ -134,15 +134,33 @@ function readableRules(theme, kind) {
     const colour = hex(rule?.settings?.foreground);
     if (!colour || rule.scope === undefined) return [];
     const scopes = [].concat(rule.scope).flatMap(scope => String(scope).split(',')).map(scope => scope.trim()).filter(Boolean);
-    return [false, true].flatMap(comment => {
-      const selected = scopes.filter(scope => isComment(scope) === comment);
-      if (!selected.length || (!comment && contrast(colour, background) >= 4.6)) return [];
-      return [{ name: READABLE_RULE, scope: selected.length === scopes.length ? rule.scope : selected,
-        settings: { foreground: comment ? commentColor(colour, background) : readable(colour, background) } }];
-    });
+    const groups = new Map();
+    for (const scope of scopes) {
+      const comment = isComment(scope);
+      const foreground = comment ? commentColor(colour, background) : isDiagnostic(scope) ? readable(colour, background)
+        : regularInk(colour, background, 4.6, /(?:^|\s)string(?:[.\s]|$)/.test(scope));
+      if (foreground === colour && !comment) continue;
+      if (!groups.has(foreground)) groups.set(foreground, []);
+      groups.get(foreground).push(scope);
+    }
+    return [...groups].map(([foreground, selected]) => ({ name: READABLE_RULE,
+      scope: selected.length === scopes.length ? rule.scope : selected, settings: { foreground } }));
   });
   rules.push({ name: READABLE_RULE, scope: JSX_TAG_SCOPES, settings: { foreground: builtinJsx(theme, background) } },
     { name: READABLE_RULE, scope: COMMENT_SCOPES, settings: { foreground: builtinComment(theme, kind, background) } });
+  return rules;
+}
+
+function readableSemanticRules(theme, kind) {
+  if (!theme) return {};
+  const background = hex(theme.colors?.['editor.background']) || (kind === 'light' ? '#ffffff' : '#1e1e1e');
+  const rules = { comment: builtinComment(theme, kind, background) };
+  for (const [selector, style] of Object.entries(theme.semanticTokenColors || {})) {
+    const colour = hex(typeof style === 'string' ? style : style?.foreground);
+    if (!colour || !usesDiagnosticHue(colour) || selector === 'comment' || isDiagnostic(selector)) continue;
+    const foreground = regularInk(colour, background, 4.6, selector.startsWith('string'));
+    rules[selector] = typeof style === 'string' ? foreground : { ...style, foreground };
+  }
   return rules;
 }
 
@@ -152,14 +170,16 @@ function builtinSwatch(option, extensions = []) {
   const color = role => scopeColor(theme.tokenColors, SCOPES[role]) || semanticColor(theme.semanticTokenColors, role);
   const swatch = clean({ background: theme.colors['editor.background'] || global.background, foreground: theme.colors['editor.foreground'] || global.foreground,
     keyword: color('keyword'), function: color('function'), string: color('string'), type: color('type'), comment: color('comment') }, option.kind);
-  // The card shows the code colours as the editor draws them, lifted like readableRules().
-  for (const key of ['keyword', 'function', 'string', 'type', 'comment']) {
-    if (swatch[key] !== swatch.foreground && contrast(swatch[key], swatch.background) < 4.6) swatch[key] = readable(swatch[key], swatch.background);
+  if (option.userTheme || /high contrast/i.test(option.label || option.value)) {
+    swatch.component = scopeColor(theme.tokenColors, [...JSX_TAG_SCOPES, 'entity.name.tag']) || swatch.foreground;
+  } else {
+    for (const key of ['keyword', 'function', 'string', 'type']) {
+      if (swatch[key] !== swatch.foreground) swatch[key] = regularInk(swatch[key], swatch.background, 4.6, key === 'string');
+    }
+    swatch.comment = builtinComment(theme, option.kind, swatch.background);
+    swatch.component = builtinJsx(theme, swatch.background);
   }
-  swatch.comment = builtinComment(theme, option.kind, swatch.background);
-  swatch.component = /high contrast/i.test(option.label || option.value)
-    ? scopeColor(theme.tokenColors, [...JSX_TAG_SCOPES, 'entity.name.tag']) || swatch.foreground : builtinJsx(theme, swatch.background);
   return { ...swatch, ...chrome(theme.colors) };
 }
 
-module.exports = { SECTIONS, KEYS, CODE_ROLES, READABLE_RULE, hex, card, arrange, asterSwatch, asterCode, builtinTheme, builtinSwatch, readableRules, parseJsonc, readTheme };
+module.exports = { SECTIONS, KEYS, CODE_ROLES, READABLE_RULE, hex, card, arrange, asterSwatch, asterCode, builtinTheme, builtinSwatch, readableRules, readableSemanticRules, parseJsonc, readTheme };

@@ -56,11 +56,27 @@ const JSX_TAG_SCOPES = ['entity.name.tag.tsx', 'entity.name.tag.js.jsx',
   'support.class.component.tsx', 'support.class.component.js.jsx',
   'entity.name.tag.namespace.tsx', 'entity.name.tag.namespace.js.jsx'];
 
+function usesDiagnosticHue(color) {
+  if (!valid(color)) return false;
+  const [, chroma, hue] = toOklch(color);
+  return chroma >= .035 && (hue < 98 || hue > 340);
+}
+
+function regularInk(color, background, minimum = 4.6, string = false) {
+  if (!valid(color) || !valid(background)) return color;
+  if (!usesDiagnosticHue(color)) return readable(color, background, minimum);
+  const [lightness, chroma, hue] = toOklch(color);
+  const red = hue < 34 || hue > 340;
+  const coolHue = string ? 145 : red ? 310 + ((hue + 20) % 45) / 2 : 195 + (hue - 34) * 1.2;
+  const readableLightness = Math.min(.9, Math.max(.24, lightness));
+  return readable(fromOklch(readableLightness, Math.min(.16, Math.max(.05, chroma)), coolHue), background, minimum);
+}
+
 function jsxInk(background, ...references) {
   // Follow each theme's hue, using another accent when red would look like a diagnostic.
-  const [lightness, chroma, hue] = references.filter(valid).map(toOklch)
-    .find(([, c, h]) => c >= .045 && h >= 48 && h <= 335) || toOklch('#528eac');
-  return readable(fromOklch(lightness, Math.min(chroma, .115), hue), background, 5.2);
+  const tone = references.filter(valid).find(color => toOklch(color)[1] >= .045 && !usesDiagnosticHue(color)) || '#528eac';
+  const [lightness, chroma, hue] = toOklch(tone);
+  return regularInk(fromOklch(lightness, Math.min(chroma, .115), hue), background, 5.2);
 }
 // Comments keep their hue where possible, with visible colour and contrast.
 // Lightness moves first; a nearby hue avoids other code roles when necessary.
@@ -105,8 +121,9 @@ function tune(color, background, brightness = 0, contrastShift = 0) {
 // studio's previews: retuned, and a comment kept a clear colour at 5:1.
 function codeInk(color, background, brightness, contrastShift, comment) {
   const ink = tune(color, background, brightness, contrastShift);
-  return comment ? commentColor(ink, background) : ink;
+  if (comment) return commentColor(ink, background);
+  return usesDiagnosticHue(color) ? ink : regularInk(ink, background);
 }
-const asterColor = { luminance, contrast, blend, toOklch, fromOklch, readable, jsxInk, JSX_TAG_SCOPES, commentColor, greenComment, COMMENT_HUES, tune, codeInk, valid };
+const asterColor = { luminance, contrast, blend, toOklch, fromOklch, readable, regularInk, usesDiagnosticHue, jsxInk, JSX_TAG_SCOPES, commentColor, greenComment, COMMENT_HUES, tune, codeInk, valid };
 // The studio page loads this file as a plain script, where there is no `module`.
 if (typeof module === 'object') module.exports = asterColor; else globalThis.AsterColor = asterColor;

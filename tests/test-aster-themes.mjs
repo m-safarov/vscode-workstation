@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const build = require('../scripts/build-aster.cjs'), palettes = require('../extensions/aster-appearance/palettes.cjs');
-const themes = require('../extensions/aster-appearance/themes.cjs'), { contrast, toOklch, JSX_TAG_SCOPES } = require('../extensions/aster-appearance/color.cjs');
+const themes = require('../extensions/aster-appearance/themes.cjs'), { contrast, toOklch, usesDiagnosticHue, JSX_TAG_SCOPES } = require('../extensions/aster-appearance/color.cjs');
 const background = theme => theme.colors['editor.background'];
 const hueGap = (a, b) => Math.abs(((toOklch(a)[2] - toOklch(b)[2] + 540) % 360) - 180);
 
@@ -79,6 +79,47 @@ test('each palette has a calm JSX accent, with red still reserved for diagnostic
   assert.ok(accents.size >= 18, 'the themes retain distinct JSX accents');
 });
 
+test('ordinary syntax leaves red and orange to diagnostics in every palette and at both tuning extremes', () => {
+  for (const theme of themes.THEMES) {
+    for (const [role, color] of Object.entries(theme.roles)) {
+      assert.equal(usesDiagnosticHue(color), role === 'invalid', `${theme.name}: ${role} is ${color}`);
+    }
+    const error = theme.colors['editorError.foreground'].slice(0, 7);
+    const warning = theme.colors['editorWarning.foreground'].slice(0, 7);
+    assert.ok(usesDiagnosticHue(error) && usesDiagnosticHue(warning));
+    assert.ok(hueGap(error, warning) >= 25, `${theme.name}: errors and warnings differ`);
+    for (const levels of [{ brightness: -30, contrast: -20 }, { brightness: 30, contrast: 30 }]) {
+      const tuned = themes.blocks(theme, {}, levels);
+      for (const rule of tuned.tokens.textMateRules) {
+        const diagnostic = rule.scope.some(scope => /^(?:invalid|markup\.deleted)/.test(scope));
+        if (!diagnostic) assert.equal(usesDiagnosticHue(rule.settings.foreground), false, `${theme.name}: ${rule.scope}`);
+      }
+      for (const [selector, color] of Object.entries(tuned.semantic.rules)) {
+        assert.equal(usesDiagnosticHue(color), false, `${theme.name}: ${selector}`);
+      }
+    }
+  }
+});
+
+test('native theme adaptation recolours ordinary identifiers and strings while keeping error scopes red', () => {
+  const swatches = require('../extensions/aster-appearance/swatches.cjs');
+  const red = '#f26061';
+  const orange = '#f5a150';
+  const theme = { colors: { 'editor.background': '#21232a' }, tokenColors: [
+    { scope: ['entity.name.function', 'invalid.illegal'], settings: { foreground: red } },
+    { scope: ['support.function', 'variable.parameter', 'source.css entity.name.tag'], settings: { foreground: orange } },
+  ], semanticTokenColors: { stringLiteral: { foreground: red, italic: true } } };
+  const text = swatches.readableRules(theme, 'dark');
+  const semantic = swatches.readableSemanticRules(theme, 'dark');
+  const syntax = text.filter(rule => rule.scope.some(scope => /^(entity|support|variable|source)/.test(scope)));
+  assert.ok(syntax.some(rule => rule.scope.includes('entity.name.function')));
+  assert.ok(syntax.some(rule => rule.scope.includes('support.function')));
+  assert.ok(syntax.every(rule => !usesDiagnosticHue(rule.settings.foreground)));
+  assert.ok(!text.some(rule => rule.scope.includes('invalid.illegal')));
+  assert.equal(semantic.stringLiteral.italic, true);
+  assert.equal(usesDiagnosticHue(semantic.stringLiteral.foreground), false);
+});
+
 test('brightness and contrast keep every retuned code colour readable', () => {
   for (const theme of themes.THEMES) for (const level of [{ brightness: -30, contrast: -20 }, { brightness: 30, contrast: 30 }, { brightness: 30, contrast: -20 }]) {
     const block = themes.blocks(theme, {}, level);
@@ -110,7 +151,7 @@ test('native themes use the same readable comments and JSX accent in the editor 
     const theme = { colors: { 'editor.background': bg, focusBorder: '#4979b4' }, tokenColors: [
       { scope: 'comment', settings: { foreground: grey, fontStyle: 'italic' } },
       { scope: ['comment.block.documentation', 'string'], settings: { foreground: grey } },
-      { scope: 'entity.name.function', settings: { foreground: kind === 'dark' ? '#dcdcaa' : '#795e26' } },
+      { scope: 'entity.name.function', settings: { foreground: kind === 'dark' ? '#dcdcaa' : '#596532' } },
       { scope: 'entity.name.tag', settings: { foreground: '#f14c4c' } },
     ] };
     const rules = swatches.readableRules(theme, kind);

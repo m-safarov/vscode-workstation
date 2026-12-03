@@ -1,6 +1,6 @@
 {
   "id": "workstation.calm-typescript",
-  "version": "3.5.3",
-  "vsixSha256": "91661d23ad8efeeab5cba79639f22366f0a72916aae5230bcf477e52a888589a",
-  "extensionBundleSha256": "34c8628f05cb87d9658f5c438c1160a9c474ea460e9293e6a195041a29bcf75d"
+  "version": "3.5.4",
+  "vsixSha256": "c9fe030819aecf1a5e2e62c98ae36a743c910a0697990828b92b877b775dcdac",
+  "extensionBundleSha256": "fcc3a7e8f4d20f04866c1b58ba6ce9f1dee35d86ded9f3b4a4db5d914fa3d996"
 }

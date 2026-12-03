@@ -64,7 +64,7 @@ const themeGallery = () => gallery ||= swatches.arrange(themeOptions().map(card)
 // A theme chosen outside the studio gets a card of its own in its section.
 function outsideCard(value) {
   const kind = [vscode.ColorThemeKind?.Light ?? 1, vscode.ColorThemeKind?.HighContrastLight ?? 4].includes(vscode.window?.activeColorTheme?.kind) ? 'light' : 'dark';
-  return card({ label: value, value, kind, builtin: true });
+  return card({ label: value, value, kind, builtin: true, userTheme: true });
 }
 // The studio names an Aster theme by its palette; an Aster 1.x palette drawn
 // over its Visual Studio base (before the startup migration) counts as well.
@@ -79,19 +79,23 @@ const readableCache = new Map();
 function readableChanges(value, settings) {
   const option = themeGallery().find(item => item.builtin && item.value === value);
   if (!option || /high contrast/i.test(option.label)) return {};
-  if (!readableCache.has(value)) readableCache.set(value, swatches.readableRules(swatches.builtinTheme(option, vscode.extensions?.all || []), option.kind));
+  if (!readableCache.has(value)) {
+    const native = swatches.builtinTheme(option, vscode.extensions?.all || []);
+    readableCache.set(value, { textMate: swatches.readableRules(native, option.kind), semantic: swatches.readableSemanticRules(native, option.kind) });
+  }
+  const adapted = readableCache.get(value);
   const before = settings.global('editor.tokenColorCustomizations') || {}, all = { ...before }, scope = `[${value}]`;
   const block = { ...(all[scope] && typeof all[scope] === 'object' ? all[scope] : {}) };
   const personal = (Array.isArray(block.textMateRules) ? block.textMateRules : []).filter(rule => rule?.name !== swatches.READABLE_RULE);
-  const rules = [...readableCache.get(value), ...personal];
+  const rules = [...adapted.textMate, ...personal];
   if (rules.length) block.textMateRules = rules; else delete block.textMateRules;
   if (Object.keys(block).length) all[scope] = block; else delete all[scope];
   const changes = JSON.stringify(all) === JSON.stringify(before) ? {} : { 'editor.tokenColorCustomizations': all };
   const semantic = settings.global('editor.semanticTokenColorCustomizations') || {}, selected = semantic[scope] || {};
-  const comment = readableCache.get(value).at(-1)?.settings.foreground;
-  if (comment && !Object.hasOwn(selected.rules || {}, 'comment') && !Object.hasOwn(semantic.rules || {}, 'comment')) {
+  const missing = Object.entries(adapted.semantic).filter(([key]) => !Object.hasOwn(selected.rules || {}, key) && !Object.hasOwn(semantic.rules || {}, key));
+  if (missing.length) {
     changes['editor.semanticTokenColorCustomizations'] = { ...semantic,
-      [scope]: { ...selected, rules: { ...selected.rules, comment } } };
+      [scope]: { ...selected, rules: { ...selected.rules, ...Object.fromEntries(missing) } } };
   }
   return changes;
 }
