@@ -87,9 +87,19 @@ async function run(){
       result.themeClickKeepsScroll=true;
     } finally {studio.close();}
     await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-    const editor=await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({language:'typescript',content:'// Aster coloured comment\nexport interface Workspace {\n  name: string;\n  ready: boolean;\n}\nconst message: string = "Aster Atelier";\nfunction render(count: number) {\n  return count + 42;\n}\n'}));
+    const fixture=vscode.workspace.workspaceFolders[0].uri;
+    const source=vscode.Uri.joinPath(fixture,'theme-colors.tsx');
+    fs.writeFileSync(vscode.Uri.joinPath(fixture,'tsconfig.json').fsPath, JSON.stringify({ compilerOptions:{ jsx:'preserve' } }));
+    fs.writeFileSync(source.fsPath,'// Aster coloured comment\nexport interface Workspace {\n  name: string;\n  ready: boolean;\n}\nconst message: string = "Aster Atelier";\nfunction render(count: number) {\n  return count + 42;\n}\nfunction About() { return null; }\nconst page = <About />;\n');
+    const editor=await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(source));
     progress('[aster-editor] studio flow ok');
-    const background=theme=>'rgb('+[1,3,5].map(i=>parseInt(theme.colors['editor.background'].slice(i,i+2),16)).join(', ')+')';
+    const rgbColor=hex=>'rgb('+[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(', ')+')';
+    const background=theme=>rgbColor(theme.colors['editor.background']);
+    const renderedJsx=()=>connection.evaluate(`(() => {
+      const line = [...document.querySelectorAll('.view-line')].find(item => item.textContent.replaceAll('\u00a0', ' ').includes('const page = <About'));
+      const tag = [...(line?.querySelectorAll('span') || [])].find(node => !node.children.length && node.textContent === 'About');
+      return tag ? getComputedStyle(tag).color : null;
+    })()`);
     for(const item of palettes){
       const themeStarted=Date.now(),rgb=background(item);
       // Both real ways to switch (Aster 2.0 themes are real IDE themes): the IDE's own
@@ -108,7 +118,12 @@ async function run(){
       // On a timeout, report what the renderer drew and the scoped settings, not only the label.
       try { await waitFor(async()=>{comment=await connection.evaluate("(()=>{const node=Array.from(document.querySelectorAll('.view-line span')).find(e=>!e.children.length&&e.textContent.includes('Aster')&&e.closest('.view-line').textContent.replaceAll(String.fromCharCode(160),' ').includes('Aster coloured comment'));return node?getComputedStyle(node).color:null})()");return comment===expectedComment;},'real renderer coloured comment '+item.name,20000); }
       catch(error){ throw new Error(error.message+': rendered '+comment+', expected '+expectedComment+', colorTheme '+vscode.workspace.getConfiguration().get('workbench.colorTheme')+', active kind '+vscode.window.activeColorTheme.kind+', tokens '+JSON.stringify(vscode.workspace.getConfiguration().get('editor.tokenColorCustomizations'))); }
-      result.themes.push({name:item.name,expected:rgb,actual,comment,expectedComment,kind:vscode.window.activeColorTheme.kind,appliedThroughAster:true});
+      const expectedJsx=rgbColor(item.roles.component);
+      await waitFor(async()=>await renderedJsx()===expectedJsx,'real TSX component in '+item.name,10000);
+      if(!previous&&['One Dark Pro','Latte Mist'].includes(item.name)){
+        await connection.screenshot(path.join(path.dirname(process.env.WORKSTATION_EDITOR_RESULT),'jsx-'+item.name.toLowerCase().replaceAll(' ','-')+'.png'));
+      }
+      result.themes.push({name:item.name,expected:rgb,actual,comment,expectedComment,jsx:expectedJsx,kind:vscode.window.activeColorTheme.kind,appliedThroughAster:true});
       progress('[aster-editor] theme',item.name,'took',Date.now()-themeStarted,'ms');
     }
     progress('[aster-editor] all',palettes.length,'palettes rendered from the real renderer');
@@ -243,16 +258,18 @@ async function run(){
         await waitFor(async()=>await evaluate(`getComputedStyle(document.getElementById('preview')).fontStyle===${JSON.stringify(slant)}`),'preview style matches selection');
         result.panel.fontControls.push({requested:values,actual});
       }
-      const workspaceLanguage=vscode.workspace.getConfiguration().inspect('[typescript]')?.workspaceValue;
-      await vscode.workspace.getConfiguration().update('[typescript]',{...workspaceLanguage,'editor.fontSize':23},vscode.ConfigurationTarget.Workspace);
+      const languageId=editor.document.languageId;
+      const languageKey=`[${languageId}]`;
+      const workspaceLanguage=vscode.workspace.getConfiguration().inspect(languageKey)?.workspaceValue;
+      await vscode.workspace.getConfiguration().update(languageKey,{...workspaceLanguage,'editor.fontSize':23},vscode.ConfigurationTarget.Workspace);
       try{
         await evaluate("document.getElementById('size').value=21;document.getElementById('size').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('applyFont').click();");
         await settle();
         await waitFor(async()=>await evaluate("document.getElementById('message').textContent.includes('перекрывает: editor.fontSize')"),'language override is reported instead of false application');
-        assert.equal(vscode.workspace.getConfiguration(undefined,{uri:editor.document.uri,languageId:'typescript'}).get('editor.fontSize'),23);
+        assert.equal(vscode.workspace.getConfiguration(undefined,{uri:editor.document.uri,languageId}).get('editor.fontSize'),23);
         assert.equal(vscode.workspace.getConfiguration().inspect('editor.fontSize').globalValue,21);
         result.panel.languageOverridePreservedAndReported=true;
-      }finally{await vscode.workspace.getConfiguration().update('[typescript]',workspaceLanguage,vscode.ConfigurationTarget.Workspace);}
+      }finally{await vscode.workspace.getConfiguration().update(languageKey,workspaceLanguage,vscode.ConfigurationTarget.Workspace);}
       await evaluate("document.getElementById('size').value=19;document.getElementById('size').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('applyFont').click();");
       await settle();
       await waitFor(()=>vscode.workspace.getConfiguration().get('editor.fontSize')===19,'restored disposable fixture global size');
@@ -295,6 +312,17 @@ async function run(){
       result.panel.selectorChangesActualSettings=true;
     }finally{ui.close();}
     await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    await vscode.window.showTextDocument(editor.document);
+    const swatches=require('../extensions/aster-appearance/swatches.cjs');
+    const options=require(path.join(extension.extensionPath,'extension.cjs')).nativeThemeOptions();
+    result.nativeJsx=[];
+    for(const option of options){
+      await vscode.workspace.getConfiguration().update('workbench.colorTheme',option.value,vscode.ConfigurationTarget.Global);
+      const expected=rgbColor(swatches.builtinSwatch(option,vscode.extensions.all).component);
+      await waitFor(async()=>await renderedJsx()===expected,'native TSX component in '+option.value,10000);
+      result.nativeJsx.push({theme:option.value,color:expected});
+    }
+    await vscode.workspace.getConfiguration().update('workbench.colorTheme','Aster One Dark Pro',vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand('extension.open','workstation.aster-appearance');
     const details=await require('./aster-renderer.cjs').connect();
     try{
@@ -400,7 +428,8 @@ async function launch(){
     // A frozen or crashed extension host explains itself only in its own log
     // under the user-data dir; stdout stops the moment the host stops.
     try{const logsRoot=path.join(user,'logs');for(const session of fs.readdirSync(logsRoot).sort().reverse().slice(0,2)){const windowDirs=fs.readdirSync(path.join(logsRoot,session)).filter(name=>name.startsWith('window'));for(const windowDir of windowDirs){const exthostLog=path.join(logsRoot,session,windowDir,'exthost','exthost.log');if(fs.existsSync(exthostLog))fs.copyFileSync(exthostLog,path.join(base,'exthost-'+session+'-'+windowDir+'.log'));}}}catch{}
-    const phaseArtifacts=['result.json','editor.log','progress.log','aster-first-start.png','aster-light.png','aster-dark.png','aster-details.png'];
+    const phaseArtifacts=['result.json','editor.log','progress.log','aster-first-start.png','aster-light.png','aster-dark.png','aster-details.png',
+      'jsx-one-dark-pro.png','jsx-latte-mist.png'];
     try{for(const name of fs.readdirSync(base))if(/^exthost-.*\.log$/.test(name))phaseArtifacts.push(name);}catch{}
     if(process.env.ASTER_ARTIFACT_DIRECTORY){fs.mkdirSync(process.env.ASTER_ARTIFACT_DIRECTORY,{recursive:true});for(const name of phaseArtifacts)if(fs.existsSync(path.join(base,name)))fs.copyFileSync(path.join(base,name),path.join(process.env.ASTER_ARTIFACT_DIRECTORY,name));}
     if(phaseError)throw phaseError;

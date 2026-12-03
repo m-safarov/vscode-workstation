@@ -74,12 +74,11 @@ function currentTheme(get = read) {
   const aster = themes.find(get('asterAppearance.theme'));
   return aster && selected === themes.LEGACY_BASE[aster.type] ? aster.name : selected;
 }
-// The IDE's own themes offered here get their low-contrast code colours lifted
-// in a block for that theme only; the user's own rules there come after and win.
+// The theme block lifts low-contrast colours and sets JSX accents. Personal rules follow it.
 const readableCache = new Map();
 function readableChanges(value, settings) {
   const option = themeGallery().find(item => item.builtin && item.value === value);
-  if (!option || option.value.startsWith('Default High Contrast')) return {};
+  if (!option || /high contrast/i.test(option.label)) return {};
   if (!readableCache.has(value)) readableCache.set(value, swatches.readableRules(swatches.builtinTheme(option, vscode.extensions?.all || []), option.kind));
   const before = settings.global('editor.tokenColorCustomizations') || {}, all = { ...before }, scope = `[${value}]`;
   const block = { ...(all[scope] && typeof all[scope] === 'object' ? all[scope] : {}) };

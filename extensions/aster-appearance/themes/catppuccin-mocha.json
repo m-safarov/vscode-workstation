@@ -12,6 +12,7 @@
   "parameter": "#e49aa6",
   "property": "#f2a6b8",
   "type": "#f9e2af",
+  "tag": "#89b4fa",
   "component": "#89b4fa",
   "attribute": "#f9e2af",
   "library": "#68d3c8",
@@ -1774,6 +1775,19 @@
     "entity.name.tag.css",
     "support.class.component",
     "entity.name.tag support.class.component"
+   ],
+   "settings": {
+    "foreground": "#89b4fa"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.tag.tsx",
+    "entity.name.tag.js.jsx",
+    "support.class.component.tsx",
+    "support.class.component.js.jsx",
+    "entity.name.tag.namespace.tsx",
+    "entity.name.tag.namespace.js.jsx"
    ],
    "settings": {
     "foreground": "#89b4fa"

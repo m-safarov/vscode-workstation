@@ -12,7 +12,8 @@
   "parameter": "#953800",
   "property": "#0550ae",
   "type": "#953800",
-  "component": "#116329",
+  "tag": "#116329",
+  "component": "#15632a",
   "attribute": "#0550ae",
   "library": "#0a7c76",
   "string": "#0a3069",
@@ -604,8 +605,8 @@
   "terminal.ansiBrightWhite": "#9b9da1",
   "terminal.ansiRed": "#be4946",
   "terminal.ansiBrightRed": "#a14241",
-  "terminal.ansiGreen": "#116329",
-  "terminal.ansiBrightGreen": "#145729",
+  "terminal.ansiGreen": "#15632a",
+  "terminal.ansiBrightGreen": "#17572a",
   "terminal.ansiYellow": "#766202",
   "terminal.ansiBrightYellow": "#665709",
   "terminal.ansiBlue": "#1e4b85",
@@ -1777,6 +1778,19 @@
    ],
    "settings": {
     "foreground": "#116329"
+   }
+  },
+  {
+   "scope": [
+    "entity.name.tag.tsx",
+    "entity.name.tag.js.jsx",
+    "support.class.component.tsx",
+    "support.class.component.js.jsx",
+    "entity.name.tag.namespace.tsx",
+    "entity.name.tag.namespace.js.jsx"
+   ],
+   "settings": {
+    "foreground": "#15632a"
    }
   },
   {

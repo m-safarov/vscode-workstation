@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const build = require('../scripts/build-aster.cjs'), palettes = require('../extensions/aster-appearance/palettes.cjs');
-const themes = require('../extensions/aster-appearance/themes.cjs'), { contrast, toOklch } = require('../extensions/aster-appearance/color.cjs');
+const themes = require('../extensions/aster-appearance/themes.cjs'), { contrast, toOklch, JSX_TAG_SCOPES } = require('../extensions/aster-appearance/color.cjs');
 const background = theme => theme.colors['editor.background'];
 const hueGap = (a, b) => Math.abs(((toOklch(a)[2] - toOklch(b)[2] + 540) % 360) - 180);
 
@@ -62,6 +62,23 @@ test('function, variable, keyword, string, comment and type are visibly apart; n
   }
 });
 
+test('each palette has a calm JSX accent, with red still reserved for diagnostics', () => {
+  const accents = new Set();
+  for (const theme of themes.THEMES) {
+    const { component, invalid, tag } = theme.roles;
+    const [, chroma, hue] = toOklch(component);
+    assert.ok(contrast(component, background(theme)) >= 5.2, `${theme.name}: JSX contrast`);
+    assert.ok(chroma <= .12 && hue >= 46 && hue <= 337, `${theme.name}: JSX accent ${component}`);
+    assert.ok(hueGap(component, invalid) >= 20, `${theme.name}: JSX and invalid are distinct`);
+    const scopes = scope => theme.tokenColors.filter(rule => rule.scope.includes(scope));
+    for (const scope of JSX_TAG_SCOPES) assert.equal(scopes(scope).at(-1)?.settings.foreground, component);
+    assert.equal(scopes('entity.name.tag.css').at(-1)?.settings.foreground, tag);
+    assert.equal(scopes('invalid.illegal').at(-1)?.settings.foreground, invalid);
+    accents.add(component);
+  }
+  assert.ok(accents.size >= 18, 'the themes retain distinct JSX accents');
+});
+
 test('brightness and contrast keep every retuned code colour readable', () => {
   for (const theme of themes.THEMES) for (const level of [{ brightness: -30, contrast: -20 }, { brightness: 30, contrast: 30 }, { brightness: 30, contrast: -20 }]) {
     const block = themes.blocks(theme, {}, level);
@@ -84,16 +101,17 @@ test('comments and doc comments retain visible colour and 5:1 contrast at the tu
   }
 });
 
-test('native theme comments and JSDoc are coloured in the editor and its card without tinting other code', t => {
+test('native themes use the same readable comments and JSX accent in the editor and its card', t => {
   const swatches = require('../extensions/aster-appearance/swatches.cjs');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aster-comment-card-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   for (const kind of ['dark', 'light']) {
     const bg = kind === 'dark' ? '#1e1e1e' : '#ffffff', grey = kind === 'dark' ? '#999999' : '#555555';
-    const theme = { colors: { 'editor.background': bg }, tokenColors: [
+    const theme = { colors: { 'editor.background': bg, focusBorder: '#4979b4' }, tokenColors: [
       { scope: 'comment', settings: { foreground: grey, fontStyle: 'italic' } },
       { scope: ['comment.block.documentation', 'string'], settings: { foreground: grey } },
       { scope: 'entity.name.function', settings: { foreground: kind === 'dark' ? '#dcdcaa' : '#795e26' } },
+      { scope: 'entity.name.tag', settings: { foreground: '#f14c4c' } },
     ] };
     const rules = swatches.readableRules(theme, kind);
     const comments = rules.filter(rule => [].concat(rule.scope).some(scope => /comment|jsdoc/.test(scope)));
@@ -111,6 +129,10 @@ test('native theme comments and JSDoc are coloured in the editor and its card wi
       packageJSON: { contributes: { themes: [{ id: kind, path: kind + '.json' }] } } }];
     const card = swatches.builtinSwatch(option, extensions);
     assert.equal(card.comment, comments.at(-1).settings.foreground, 'studio and editor show the same comment colour');
+    const jsx = rules.find(rule => rule.scope === JSX_TAG_SCOPES);
+    assert.equal(card.component, jsx.settings.foreground, 'studio and editor show the same JSX accent');
+    assert.ok(contrast(card.component, bg) >= 5.2);
+    assert.ok(hueGap(card.component, '#f14c4c') >= 20);
   }
   assert.deepEqual(swatches.readableRules(null, 'dark'), []);
 });

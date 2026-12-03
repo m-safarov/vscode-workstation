@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { contrast, readable, commentColor, toOklch } = require('./color.cjs');
+const { contrast, readable, jsxInk, JSX_TAG_SCOPES, commentColor, toOklch } = require('./color.cjs');
 
 const SECTIONS = [{ name: 'Стартовые темы VS Code' }, { name: 'Тёмные', kind: 'dark' }, { name: 'Светлые', kind: 'light' }];
 
@@ -36,7 +36,7 @@ function chrome(colors = {}) {
 const CODE_ROLES = ['keyword', 'functionDeclaration', 'functionCall', 'variable', 'parameter', 'property', 'type', 'string', 'constant',
   'operator', 'component', 'attribute', 'comment'];
 const asterCode = theme => Object.fromEntries(CODE_ROLES.map(role => [role, theme.roles[role]]));
-const CARD_ROLES = { keyword: 'keyword', functionDeclaration: 'function', functionCall: 'function', type: 'type', component: 'type', string: 'string', comment: 'comment' };
+const CARD_ROLES = { keyword: 'keyword', functionDeclaration: 'function', functionCall: 'function', type: 'type', component: 'component', string: 'string', comment: 'comment' };
 const builtinCode = swatch => Object.fromEntries(CODE_ROLES.map(role => [role, swatch[CARD_ROLES[role]] || swatch.foreground]));
 
 // A gallery card: the option with its colours, its section and the OKLab
@@ -121,6 +121,12 @@ function builtinComment(theme, kind, background) {
     || hex(scopeColor(theme.tokenColors || [], SCOPES.comment)) || (kind === 'light' ? '#008000' : '#6a9955');
   return commentColor(source, background);
 }
+function builtinJsx(theme, background) {
+  const tokens = theme.tokenColors || [];
+  const tag = scopeColor(tokens, [...JSX_TAG_SCOPES, 'entity.name.tag']);
+  return jsxInk(background, tag, theme.colors?.focusBorder, theme.colors?.['textLink.foreground'],
+    scopeColor(tokens, SCOPES.type));
+}
 function readableRules(theme, kind) {
   if (!theme) return [];
   const background = hex(theme.colors?.['editor.background']) || (kind === 'light' ? '#ffffff' : '#1e1e1e');
@@ -135,7 +141,8 @@ function readableRules(theme, kind) {
         settings: { foreground: comment ? commentColor(colour, background) : readable(colour, background) } }];
     });
   });
-  rules.push({ name: READABLE_RULE, scope: COMMENT_SCOPES, settings: { foreground: builtinComment(theme, kind, background) } });
+  rules.push({ name: READABLE_RULE, scope: JSX_TAG_SCOPES, settings: { foreground: builtinJsx(theme, background) } },
+    { name: READABLE_RULE, scope: COMMENT_SCOPES, settings: { foreground: builtinComment(theme, kind, background) } });
   return rules;
 }
 
@@ -150,6 +157,8 @@ function builtinSwatch(option, extensions = []) {
     if (swatch[key] !== swatch.foreground && contrast(swatch[key], swatch.background) < 4.6) swatch[key] = readable(swatch[key], swatch.background);
   }
   swatch.comment = builtinComment(theme, option.kind, swatch.background);
+  swatch.component = /high contrast/i.test(option.label || option.value)
+    ? scopeColor(theme.tokenColors, [...JSX_TAG_SCOPES, 'entity.name.tag']) || swatch.foreground : builtinJsx(theme, swatch.background);
   return { ...swatch, ...chrome(theme.colors) };
 }
 

@@ -742,6 +742,7 @@ test('every theme card carries its real colours: Aster palettes and the IDE them
     const code = swatches.asterCode(theme);
     assert.deepEqual(Object.keys(code), swatches.CODE_ROLES, theme.name + ' previews every code role');
     assert.equal(code.comment, theme.roles.comment);
+    assert.equal(code.component, theme.roles.component);
     assert.equal(Object.hasOwn(theme, 'vivid'), false, 'the old calm/vivid grouping is gone');
   }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'aster-swatch-'));
@@ -751,7 +752,7 @@ test('every theme card carries its real colours: Aster palettes and the IDE them
   fs.writeFileSync(path.join(folder, 'themes', 'plus.json'), '/* the theme the IDE lists */ { "include": "./base.json", "colors": { "editor.background": "#1e1e1e" },\n "tokenColors": [ { "scope": "entity.name.function, support.function", "settings": { "foreground": "#dcdcaa" } }, { "scope": "string", "settings": { "foreground": "url(evil)" } } ] }');
   const extensions = [{ extensionPath: folder, packageJSON: { contributes: { themes: [{ id: 'Plus', label: 'Plus', path: './themes/plus.json' }, { id: 'Broken', path: './themes/missing.json' }] } } }];
   assert.deepEqual(swatches.builtinSwatch({ value: 'Plus', kind: 'dark' }, extensions),
-    { background: '#1e1e1e', foreground: '#eeeeee', keyword: '#569cd6', function: '#dcdcaa', string: '#eeeeee', type: '#eeeeee', comment: require('../extensions/aster-appearance/color.cjs').commentColor('#808080','#1e1e1e') },
+    { background: '#1e1e1e', foreground: '#eeeeee', keyword: '#569cd6', function: '#dcdcaa', string: '#eeeeee', type: '#eeeeee', comment: require('../extensions/aster-appearance/color.cjs').commentColor('#808080','#1e1e1e'), component: '#5e9ab9' },
     'the own file wins over its include; anything that is not a colour falls back to the text colour; #808080 (4.2:1) is lifted');
   assert.deepEqual(swatches.builtinSwatch({ value: 'Broken', kind: 'light' }, extensions).background, '#ffffff', 'a theme file that cannot be read gets a neutral card');
   // A card shows code colours as the editor draws them: below 4.6:1 they are lifted like the readable rules.

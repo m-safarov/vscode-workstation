@@ -4,7 +4,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../extensions/aster-appearance');
 const palettes = require('../extensions/aster-appearance/palettes.cjs');
 const registry = require('./aster-color-registry.json');
-const {blend,contrast,readable,commentColor,greenComment,toOklch,fromOklch,luminance} = require('../extensions/aster-appearance/color.cjs');
+const {blend,contrast,readable,jsxInk,JSX_TAG_SCOPES,commentColor,greenComment,toOklch,fromOklch,luminance} = require('../extensions/aster-appearance/color.cjs');
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g,'-');
 const known = new Set(registry.registry);
 
@@ -12,7 +12,7 @@ const known = new Set(registry.registry);
 // role colours through the one scope map below, so all themes cover exactly the
 // same TextMate scopes and semantic tokens and none falls back to the base theme.
 const ROLES = ['keyword','storage','functionDeclaration','functionCall','method','variableDeclaration','variable','parameter',
-  'property','type','component','attribute','library','string','template','constant','regex','operator','punctuation',
+  'property','type','tag','component','attribute','library','string','template','constant','regex','operator','punctuation',
   'comment','docComment','invalid'];
 // Roles a reader tells apart at a glance; the generator keeps them visibly apart.
 const KEY_ROLES = ['keyword','string','functionCall','type','comment','variable'];
@@ -54,7 +54,8 @@ const ROLE_SCOPES = {
   type: ['entity.name.type','entity.name.class','entity.name.interface','entity.name.namespace','entity.name.type.alias',
     'entity.name.type.class','entity.other.inherited-class','support.type','support.type.primitive','support.class'],
   library: ['support.function','variable.other.readwrite.alias','support.variable','support.class.builtin','entity.name.type.module'],
-  component: ['entity.name.tag','meta.tag.sgml','entity.name.tag.css','support.class.component','entity.name.tag support.class.component'],
+  tag: ['entity.name.tag','meta.tag.sgml','entity.name.tag.css','support.class.component','entity.name.tag support.class.component'],
+  component: JSX_TAG_SCOPES,
   attribute: ['entity.other.attribute-name','entity.other.attribute-name.jsx','entity.other.attribute-name.tsx',
     'entity.other.attribute-name.html','meta.decorator','entity.name.function.decorator','punctuation.decorator'],
   docComment: ['comment.block.documentation','comment.block.documentation punctuation.definition.comment',
@@ -153,7 +154,7 @@ function separate(roles, bg) {
 // Source colours of the theme a palette follows, calmed and made readable.
 // Comments keep their hue but carry real colour and at least 5:1 contrast.
 function roleColors(p) {
-  const [, type, bg, surface, text, , , source] = p;
+  const [, type, bg, surface, text, accent, , source] = p;
   const missing = ['keyword','func','type','variable','property','string','number','tag','attribute','parameter','comment','operator','regex']
     .filter(role => !/^#[0-9a-f]{6}$/i.test(source?.[role] || ''));
   if (missing.length) throw new Error('Palette is missing code colours: ' + missing.join(', '));
@@ -169,7 +170,8 @@ function roleColors(p) {
     functionDeclaration: shade(key.functionCall, bg, { lightness: 0.05, cap }),
     method: shade(key.functionCall, bg, { hue: 22, cap }),
     variableDeclaration: coloured(bg, [{ lightness: 0.05, cap }, { lightness: -0.05, cap }], key.variable),
-    parameter: base.parameter, property: base.property, component: base.tag, attribute: base.attribute,
+    parameter: base.parameter, property: base.property, tag: base.tag,
+    component: jsxInk(bg, source.tag, accent, source.type, source.library), attribute: base.attribute,
     library: base.library ? base.library : shade(key.type, bg, { hue: -25, cap }),
     template: shade(key.string, bg, { hue: -18, cap }),
     constant: base.number, regex: base.regex, operator: base.operator,
@@ -197,7 +199,7 @@ function baseRole(scope) {
   if (scope.startsWith('keyword.operator')) return 'operator';
   if (scope.startsWith('punctuation.definition.template-expression')) return 'template';
   if (scope.startsWith('punctuation')) return 'punctuation';
-  if (/^(entity\.name\.(tag|selector))/.test(scope)) return 'component';
+  if (/^(entity\.name\.(tag|selector))/.test(scope)) return 'tag';
   if (/^(storage\.modifier|storage\.type|storage)$|^storage\.modifier\./.test(scope)) return 'storage';
   if (/^(keyword|variable\.language|meta\.preprocessor$)/.test(scope)) return 'keyword';
   if (scope.startsWith('entity.other.attribute-name')) return 'attribute';

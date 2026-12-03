@@ -51,6 +51,17 @@ function readable(color, backgrounds, minimum = 4.6) {
   }
   return step > 0 ? '#ffffff' : '#000000';
 }
+
+const JSX_TAG_SCOPES = ['entity.name.tag.tsx', 'entity.name.tag.js.jsx',
+  'support.class.component.tsx', 'support.class.component.js.jsx',
+  'entity.name.tag.namespace.tsx', 'entity.name.tag.namespace.js.jsx'];
+
+function jsxInk(background, ...references) {
+  // Follow each theme's hue, using another accent when red would look like a diagnostic.
+  const [lightness, chroma, hue] = references.filter(valid).map(toOklch)
+    .find(([, c, h]) => c >= .045 && h >= 48 && h <= 335) || toOklch('#528eac');
+  return readable(fromOklch(lightness, Math.min(chroma, .115), hue), background, 5.2);
+}
 // Comments keep their hue where possible, with visible colour and contrast.
 // Lightness moves first; a nearby hue avoids other code roles when necessary.
 // A grey or nearly grey comment (chroma below 0.05) takes the classic comment
@@ -96,6 +107,6 @@ function codeInk(color, background, brightness, contrastShift, comment) {
   const ink = tune(color, background, brightness, contrastShift);
   return comment ? commentColor(ink, background) : ink;
 }
-const asterColor = { luminance, contrast, blend, toOklch, fromOklch, readable, commentColor, greenComment, COMMENT_HUES, tune, codeInk, valid };
+const asterColor = { luminance, contrast, blend, toOklch, fromOklch, readable, jsxInk, JSX_TAG_SCOPES, commentColor, greenComment, COMMENT_HUES, tune, codeInk, valid };
 // The studio page loads this file as a plain script, where there is no `module`.
 if (typeof module === 'object') module.exports = asterColor; else globalThis.AsterColor = asterColor;
