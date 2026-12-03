@@ -493,9 +493,6 @@ test('GitHub Panel 1.10.0: Diff View, repo-style AI context + LRU cache + forceR
       file: p => ({ scheme: 'file', fsPath: p }),
       from: parts => parts,
     },
-    authentication: {
-      async getSession() { return { account: { id: '4242', label: 'monalisa' } }; },
-    },
     window: {
       async showWarningMessage(text, _opts, ...buttons) {
         prompts.push({ text, buttons });
@@ -518,7 +515,10 @@ test('GitHub Panel 1.10.0: Diff View, repo-style AI context + LRU cache + forceR
   const mem = new Map();
   const provider = new GithubPanelProvider(vscode, {
     globalState: { get: (k, f) => mem.has(k) ? mem.get(k) : f, update: async (k, v) => mem.set(k, v) },
+  }, undefined, {
+    authentication: { async getSession() { return { account: { id: '4242', label: 'monalisa' } }; } },
   });
+  t.after(() => provider.dispose());
   provider.resolveWebviewView({ webview: { postMessage: m => messages.push(m), onDidReceiveMessage: () => ({ dispose() {} }) } });
   await provider.handleMessage({ command: 'ready' });
 
@@ -579,6 +579,7 @@ test('GitHub Panel 1.10.0: Diff View, repo-style AI context + LRU cache + forceR
   assert.ok(prompts.some(p => /Team repository.*acme-team\/web-app/i.test(p.text)));
   const currentBranch = git(repo, 'branch', '--show-current');
   assert.match(currentBranch, /^feat\/main-changes-/);
+  assert.equal(git(remote, 'rev-parse', `refs/heads/${currentBranch}`), git(repo, 'rev-parse', 'HEAD'));
 
   // 5. readSavedDefaultRepo validates saved default-repo.json cleanly
   const fakeHome = path.join(base, 'fake-home');

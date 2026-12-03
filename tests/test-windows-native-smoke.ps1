@@ -77,7 +77,7 @@ function Test-RealEditorSettings([string]$Driver, [string]$Executable, [string]$
 }
 
 if (-not $ArtifactDirectory) { $ArtifactDirectory = Join-Path $env:RUNNER_TEMP 'workstation-native-smoke-artifacts' }
-$directory = Join-Path $env:RUNNER_TEMP ('workstation-native-smoke-' + [guid]::NewGuid().ToString('N'))
+$directory = Join-Path $env:RUNNER_TEMP ('ws-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
 New-Item -ItemType Directory -Path $directory, $ArtifactDirectory -Force | Out-Null
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $architecture = (& node -p 'process.arch').Trim()
@@ -100,7 +100,8 @@ try {
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'run.json')
 
     $stage = 'install pinned VS Code Stable'
-    $ideRoot = Join-Path $directory 'Apps with spaces\Муҳит (current)\Microsoft VS Code'
+    # The official installer hits MAX_PATH when its bundled files are nested under a long target.
+    $ideRoot = Join-Path $directory 'Apps\Муҳит (CI)'
     $installLog = Join-Path $ArtifactDirectory 'installer.log'
     $process = Start-Process -FilePath $installer -WindowStyle Hidden -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES',
         '/NORESTART', '/CURRENTUSER', '/NOICONS', '/MERGETASKS=!runcode', '/copilotcli=none', ('/DIR="' + $ideRoot + '"'),
