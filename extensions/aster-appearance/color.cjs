@@ -72,11 +72,23 @@ function regularInk(color, background, minimum = 4.6, string = false) {
   return readable(fromOklch(readableLightness, Math.min(.16, Math.max(.05, chroma)), coolHue), background, minimum);
 }
 
+function syntaxInk(color, background, accent = '#528eac', minimum = 4.6, string = false) {
+  const ink = regularInk(color, background, minimum, string);
+  if (!valid(ink) || !valid(background)) return ink;
+  const [lightness, chroma, hue] = toOklch(ink);
+  if (lightness <= .91 && chroma >= .055) return ink;
+  const reference = regularInk(valid(accent) ? accent : '#528eac', background);
+  const [, referenceChroma, referenceHue] = toOklch(reference);
+  const toneHue = chroma >= .034 ? hue : referenceChroma >= .04 ? referenceHue : 230;
+  const toned = fromOklch(Math.min(.87, Math.max(.31, lightness)), Math.max(.07, chroma), toneHue);
+  return regularInk(toned, background, minimum, string);
+}
+
 function jsxInk(background, ...references) {
   // Follow each theme's hue, using another accent when red would look like a diagnostic.
   const tone = references.filter(valid).find(color => toOklch(color)[1] >= .045 && !usesDiagnosticHue(color)) || '#528eac';
   const [lightness, chroma, hue] = toOklch(tone);
-  return regularInk(fromOklch(lightness, Math.min(chroma, .115), hue), background, 5.2);
+  return syntaxInk(fromOklch(lightness, Math.min(chroma, .115), hue), background, tone, 5.2);
 }
 // Comments keep their hue where possible, with visible colour and contrast.
 // Lightness moves first; a nearby hue avoids other code roles when necessary.
@@ -122,8 +134,8 @@ function tune(color, background, brightness = 0, contrastShift = 0) {
 function codeInk(color, background, brightness, contrastShift, comment) {
   const ink = tune(color, background, brightness, contrastShift);
   if (comment) return commentColor(ink, background);
-  return usesDiagnosticHue(color) ? ink : regularInk(ink, background);
+  return usesDiagnosticHue(color) ? ink : syntaxInk(ink, background, color);
 }
-const asterColor = { luminance, contrast, blend, toOklch, fromOklch, readable, regularInk, usesDiagnosticHue, jsxInk, JSX_TAG_SCOPES, commentColor, greenComment, COMMENT_HUES, tune, codeInk, valid };
+const asterColor = { luminance, contrast, blend, toOklch, fromOklch, readable, regularInk, syntaxInk, usesDiagnosticHue, jsxInk, JSX_TAG_SCOPES, commentColor, greenComment, COMMENT_HUES, tune, codeInk, valid };
 // The studio page loads this file as a plain script, where there is no `module`.
 if (typeof module === 'object') module.exports = asterColor; else globalThis.AsterColor = asterColor;

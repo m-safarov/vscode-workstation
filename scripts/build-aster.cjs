@@ -4,7 +4,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../extensions/aster-appearance');
 const palettes = require('../extensions/aster-appearance/palettes.cjs');
 const registry = require('./aster-color-registry.json');
-const {blend,contrast,readable,regularInk,jsxInk,JSX_TAG_SCOPES,commentColor,greenComment,toOklch,fromOklch,luminance} = require('../extensions/aster-appearance/color.cjs');
+const {blend,contrast,readable,regularInk,syntaxInk,jsxInk,JSX_TAG_SCOPES,commentColor,greenComment,toOklch,fromOklch,luminance} = require('../extensions/aster-appearance/color.cjs');
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g,'-');
 const known = new Set(registry.registry);
 
@@ -92,9 +92,9 @@ const towardText = bg => luminance(bg) < 0.18 ? 1 : -1;
 
 // The same hue, moved in lightness (towards the text side), colourfulness and
 // hue, then kept readable on the background.
-function shade(color, bg, { lightness = 0, chroma = 1, hue = 0, min = 4.6, cap = 1, string = false } = {}) {
+function shade(color, bg, { lightness = 0, chroma = 1, hue = 0, min = 4.6, cap = 1 } = {}) {
   const [L, C, H] = toOklch(color);
-  return regularInk(fromOklch(L + lightness * towardText(bg), Math.min(cap, C * chroma), H + hue), bg, min, string);
+  return syntaxInk(fromOklch(L + lightness * towardText(bg), Math.min(cap, C * chroma), H + hue), bg, color, min);
 }
 
 // No name stays in the plain text colour. Where the theme a palette follows
@@ -123,7 +123,7 @@ function nameColors(syntax, fg, bg, text) {
 // grey (Nord's pale names). The first tone that keeps real colour is used.
 function coloured(bg, tries, color) {
   const tones = tries.map(change => shade(color, bg, change));
-  return tones.find(tone => toOklch(tone)[1] >= 0.04) || tones[0];
+  return tones.find(tone => toOklch(tone)[1] >= 0.04 && distance(tone, color) >= 0.035) || tones[0];
 }
 
 // Punctuation stays close to the text colour but is never a dull grey.
@@ -138,8 +138,8 @@ function moveApart(roles, bg, role, others, min) {
   const clear = color => others.every(other => distance(color, roles[other]) >= min);
   if (clear(roles[role])) return;
   const tries = [];
-  for (let step = 1; step <= 12; step++) tries.push({ lightness: step * 0.01 }, { lightness: -step * 0.01 });
-  for (let step = 1; step <= 10; step++) tries.push({ hue: step * 5 }, { hue: -step * 5 });
+  for (let step = 1; step <= 18; step++) tries.push({ lightness: step * 0.01 }, { lightness: -step * 0.01 });
+  for (let step = 1; step <= 18; step++) tries.push({ hue: step * 5 }, { hue: -step * 5 });
   const contrastFloor = role === 'comment' ? 5 : 4.6;
   // A tone that loses its colour near white is skipped, so no name turns grey.
   roles[role] = tries.map(change => shade(roles[role], bg, { ...change, min: contrastFloor })).find(color => clear(color) && toOklch(color)[1] >= 0.035) || roles[role];
@@ -159,11 +159,15 @@ function roleColors(p) {
     .filter(role => !/^#[0-9a-f]{6}$/i.test(source?.[role] || ''));
   if (missing.length) throw new Error('Palette is missing code colours: ' + missing.join(', '));
   const fg = readable(text, [bg, surface], 7), cap = MAX_CHROMA[type];
-  const ink = (color, options = {}) => shade(color.toLowerCase(), bg, { cap, ...options });
-  const base = nameColors(Object.fromEntries(Object.entries(source).map(([role, color]) => [role, ink(color, { string: role === 'string' })])), fg, bg, text);
+  const normalized = Object.fromEntries(Object.entries(source).map(([role, color]) => {
+    const [lightness, chroma, hue] = toOklch(color);
+    return [role, regularInk(fromOklch(lightness, Math.min(chroma, cap), hue), bg, 4.6, role === 'string')];
+  }));
+  const named = nameColors(normalized, fg, bg, text);
+  const base = Object.fromEntries(Object.entries(named).map(([key, value]) => [key, syntaxInk(value, bg, accent)]));
   const [, commentChroma] = toOklch(source.comment);
   const key = separate({ keyword: base.keyword, string: base.string, functionCall: base.func, type: base.type,
-    comment: ink(source.comment, { chroma: Math.max(1, 0.05 / Math.max(commentChroma, 0.001)), min: 5 }), variable: base.variable }, bg);
+    comment: shade(source.comment, bg, { cap, chroma: Math.max(1, 0.05 / Math.max(commentChroma, 0.001)), min: 5 }), variable: base.variable }, bg);
   const roles = {
     ...key,
     storage: shade(key.keyword, bg, { lightness: -0.04, chroma: 0.8 }),
@@ -427,6 +431,8 @@ function theme(p) {
   const {fg,roles:colors} = roleColors(p);
   // Comment changes do not recolour the workbench or the terminal ANSI palette.
   const workbench = workbenchColors(p, fg, colors);
+  const editorForeground = syntaxInk(fg, p[2], p[5], 7);
+  workbench['editor.foreground'] = editorForeground;
   // Comments are a clear green that fits the palette, never grey: it keeps
   // its distance from every key role and, where strings are green too, a
   // visibly different hue from them. Doc comments are a brighter tone of it.
@@ -436,8 +442,8 @@ function theme(p) {
     .every(role => distance(candidate, colors[role]) >= MIN_DISTANCE) && (!greenString || hueGap(candidate, colors.string) >= 28));
   colors.docComment = commentColor(shade(colors.comment, p[2], { lightness: 0.06, chroma: 1.15, cap: MAX_CHROMA[type], min: 5 }), p[2]);
   const roles = Object.fromEntries(ROLES.map(role => [role, colors[role]]));
-  return { name, type, roles, colors: workbench, tokenColors: tokenRules(roles, fg),
-    semanticHighlighting: true, semanticTokenColors: semanticRules(roles, fg) };
+  return { name, type, roles, colors: workbench, tokenColors: tokenRules(roles, editorForeground),
+    semanticHighlighting: true, semanticTokenColors: semanticRules(roles, editorForeground) };
 }
 
 // Every palette is a real IDE colour theme: `workbench.colorTheme` holds its id,

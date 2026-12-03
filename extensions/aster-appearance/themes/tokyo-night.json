@@ -19,7 +19,7 @@
   "string": "#9ece6a",
   "template": "#bec550",
   "constant": "#10cff0",
-  "regex": "#b4f9f8",
+  "regex": "#9de3e2",
   "operator": "#89ddff",
   "punctuation": "#add1f9",
   "comment": "#5dc291",
@@ -613,8 +613,8 @@
   "terminal.ansiBrightBlue": "#adc8f5",
   "terminal.ansiMagenta": "#d77fdb",
   "terminal.ansiBrightMagenta": "#d38de0",
-  "terminal.ansiCyan": "#b4f9f8",
-  "terminal.ansiBrightCyan": "#b6f1f7"
+  "terminal.ansiCyan": "#9de3e2",
+  "terminal.ansiBrightCyan": "#a3dfe5"
  },
  "tokenColors": [
   {
@@ -662,7 +662,7 @@
     "constant.regexp"
    ],
    "settings": {
-    "foreground": "#b4f9f8"
+    "foreground": "#9de3e2"
    }
   },
   {
@@ -1318,7 +1318,7 @@
     "string.regexp"
    ],
    "settings": {
-    "foreground": "#b4f9f8"
+    "foreground": "#9de3e2"
    }
   },
   {
@@ -1638,7 +1638,7 @@
     "constant.other.placeholder"
    ],
    "settings": {
-    "foreground": "#b4f9f8"
+    "foreground": "#9de3e2"
    }
   },
   {
@@ -1861,7 +1861,7 @@
   "comment": "#5dc291",
   "string": "#9ece6a",
   "number": "#10cff0",
-  "regexp": "#b4f9f8",
+  "regexp": "#9de3e2",
   "operator": "#89ddff",
   "newOperator": "#bb9af7",
   "stringLiteral": "#9ece6a",

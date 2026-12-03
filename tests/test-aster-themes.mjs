@@ -101,6 +101,17 @@ test('ordinary syntax leaves red and orange to diagnostics in every palette and 
   }
 });
 
+test('ordinary code stays gently coloured on dark and light backgrounds', () => {
+  for (const theme of themes.THEMES) {
+    for (const [name, color] of Object.entries({ text: theme.colors['editor.foreground'], ...theme.roles })) {
+      if (name === 'invalid') continue;
+      const [lightness, chroma] = toOklch(color);
+      assert.ok(chroma >= .05 && lightness <= .925, `${theme.name}: ${name} ${color} is neither neutral nor glare-bright`);
+    }
+    assert.ok(contrast(theme.colors['editor.foreground'], background(theme)) >= 7);
+  }
+});
+
 test('native theme adaptation recolours ordinary identifiers and strings while keeping error scopes red', () => {
   const swatches = require('../extensions/aster-appearance/swatches.cjs');
   const red = '#f26061';
@@ -163,7 +174,9 @@ test('native themes use the same readable comments and JSX accent in the editor 
       assert.ok(toOklch(rule.settings.foreground)[1] >= 0.08);
       assert.deepEqual(Object.keys(rule.settings), ['foreground'], 'font styling is not changed');
     }
-    assert.ok(!rules.some(rule => [].concat(rule.scope).includes('string')), 'readable strings keep their original colour, even in mixed scopes');
+    const stringRule = rules.find(rule => [].concat(rule.scope).includes('string'));
+    assert.ok(toOklch(stringRule.settings.foreground)[1] >= .05, 'a neutral string from a mixed scope gains a coloured foreground');
+    assert.notEqual(stringRule.settings.foreground, comments.at(-1).settings.foreground, 'strings keep a separate role from comments');
     assert.ok(!rules.some(rule => [].concat(rule.scope).includes('entity.name.function')), 'readable functions keep their original colour');
     fs.writeFileSync(path.join(directory, kind + '.json'), JSON.stringify(theme));
     const option = { value: kind, kind }, extensions = [{ extensionPath: directory,

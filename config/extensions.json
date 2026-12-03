@@ -170,7 +170,7 @@
   {
     "id": "workstation.aster-appearance",
     "name": "Aster Atelier",
-    "version": "2.1.3",
+    "version": "2.1.4",
     "description": "22 eye-friendly themes (12 dark, 10 light) and 10 coding fonts with ligatures in one studio.",
     "category": "Other",
     "source": "local-vsix"

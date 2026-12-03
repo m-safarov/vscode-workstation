@@ -7,7 +7,7 @@
   "functionDeclaration": "#5ed37f",
   "functionCall": "#4cc370",
   "method": "#08c39e",
-  "variableDeclaration": "#bde9ff",
+  "variableDeclaration": "#86cced",
   "variable": "#96dcfe",
   "parameter": "#8bcdef",
   "property": "#6fb4b8",
@@ -29,7 +29,7 @@
  "colors": {
   "foreground": "#b1b8c5",
   "icon.foreground": "#b1b8c5",
-  "editor.foreground": "#b1b8c5",
+  "editor.foreground": "#9abae5",
   "editorWidget.foreground": "#b1b8c5",
   "descriptionForeground": "#8994ab",
   "disabledForeground": "#8994abaa",
@@ -678,7 +678,7 @@
     "emphasis"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -982,7 +982,7 @@
     "markup.italic"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -990,7 +990,7 @@
     "markup.strikethrough"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -998,7 +998,7 @@
     "markup.underline"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -1014,7 +1014,7 @@
     "meta.embedded"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -1022,7 +1022,7 @@
     "meta.embedded.assembly"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -1062,7 +1062,7 @@
     "meta.template.expression"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -1134,7 +1134,7 @@
     "source.coffee.embedded"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -1174,7 +1174,7 @@
     "source.groovy.embedded"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -1535,7 +1535,7 @@
     "meta.jsx.children"
    ],
    "settings": {
-    "foreground": "#b1b8c5"
+    "foreground": "#9abae5"
    }
   },
   {
@@ -1677,7 +1677,7 @@
     "meta.definition.variable variable.other.readwrite"
    ],
    "settings": {
-    "foreground": "#bde9ff"
+    "foreground": "#86cced"
    }
   },
   {
@@ -1851,8 +1851,8 @@
   "method.defaultLibrary": "#30ac5b",
   "variable": "#96dcfe",
   "variable.readonly": "#96dcfe",
-  "variable.declaration": "#bde9ff",
-  "variable.declaration.readonly": "#bde9ff",
+  "variable.declaration": "#86cced",
+  "variable.declaration.readonly": "#86cced",
   "parameter": "#8bcdef",
   "property": "#6fb4b8",
   "enumMember": "#ed8de6",
@@ -1866,6 +1866,6 @@
   "newOperator": "#11b1fe",
   "stringLiteral": "#93e896",
   "numberLiteral": "#ed8de6",
-  "customLiteral": "#b1b8c5"
+  "customLiteral": "#9abae5"
  }
 }

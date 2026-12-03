@@ -165,7 +165,14 @@ try {
     $paths = (& node -e "console.log(JSON.stringify(require('./lib/paths').getEnvironmentPaths()))" | ConvertFrom-Json)
     if ($LASTEXITCODE -ne 0) { throw 'README profile paths unavailable' }
     [IO.Directory]::CreateDirectory((Split-Path $paths.settingsJson -Parent)) | Out-Null
-    [IO.File]::WriteAllText($paths.settingsJson, '{"workstation.readmePersonalFixture":"preserve-this-value"}')
+    $existingSettings = @{
+        'workstation.readmePersonalFixture' = 'preserve-this-value'
+        'workbench.colorCustomizations' = @{
+            'errorLens.warningForeground' = '#fbbf248c'
+            'errorLens.warningForegroundLight' = '#d977068c'
+        }
+    } | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText($paths.settingsJson, $existingSettings)
 
     $readme = Get-Content -LiteralPath (Join-Path $repoRoot 'README.md') -Raw
     $commands = [regex]::Matches($readme, '(?ms)^(?:~~~|```)powershell\r?\n(.*?)^(?:~~~|```)')

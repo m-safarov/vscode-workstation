@@ -182,6 +182,8 @@ test('Upgrade delivers new managed appearance keys while personal values stay ve
       // Near-invisible colors an earlier setup wrote, not personal choices.
       'editorWarning.foreground': '#fbbf2426',
       'errorLens.hintForegroundLight': '#94a3b833',
+      'errorLens.warningForeground': '#fbbf248c',
+      'errorLens.warningForegroundLight': '#d977068c',
       'htmlEndTagLabels.labelColor': '#8b949e99',
     },
     'workbench.settings.applyToAllProfiles': ['personal.setting', 'window.zoomLevel'],
@@ -191,7 +193,7 @@ test('Upgrade delivers new managed appearance keys while personal values stay ve
   const merged = mergeSettings(current, managed);
   const customizations = merged['workbench.colorCustomizations'];
   assert.equal(customizations['errorLens.errorForeground'], '#ff000080', 'personal errorLens value preserved');
-  for (const key of ['editorWarning.foreground', 'errorLens.hintForegroundLight']) {
+  for (const key of ['editorWarning.foreground', 'errorLens.hintForegroundLight', 'errorLens.warningForeground', 'errorLens.warningForegroundLight']) {
     assert.equal(customizations[key], managed['workbench.colorCustomizations'][key], key + ' moves to the visible profile color');
   }
   assert.equal(Object.hasOwn(merged, 'htmlEndTagLabels.labelPrefix'), false, 'retired HTML End Tag Labels prefix leaves on upgrade');

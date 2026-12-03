@@ -15,7 +15,7 @@
   "tag": "#2f62d9",
   "component": "#4667ac",
   "attribute": "#0a7b88",
-  "library": "#437c0f",
+  "library": "#00471c",
   "string": "#328139",
   "template": "#597b10",
   "constant": "#b440a7",
@@ -29,7 +29,7 @@
  "colors": {
   "foreground": "#383a42",
   "icon.foreground": "#383a42",
-  "editor.foreground": "#383a42",
+  "editor.foreground": "#0f3f5b",
   "editorWidget.foreground": "#383a42",
   "descriptionForeground": "#65666b",
   "disabledForeground": "#65666baa",
@@ -678,7 +678,7 @@
     "emphasis"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -982,7 +982,7 @@
     "markup.italic"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -990,7 +990,7 @@
     "markup.strikethrough"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -998,7 +998,7 @@
     "markup.underline"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -1014,7 +1014,7 @@
     "meta.embedded"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -1022,7 +1022,7 @@
     "meta.embedded.assembly"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -1062,7 +1062,7 @@
     "meta.template.expression"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -1134,7 +1134,7 @@
     "source.coffee.embedded"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -1174,7 +1174,7 @@
     "source.groovy.embedded"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -1430,7 +1430,7 @@
     "support.function.git-rebase"
    ],
    "settings": {
-    "foreground": "#437c0f"
+    "foreground": "#00471c"
    }
   },
   {
@@ -1535,7 +1535,7 @@
     "meta.jsx.children"
    ],
    "settings": {
-    "foreground": "#383a42"
+    "foreground": "#0f3f5b"
    }
   },
   {
@@ -1765,7 +1765,7 @@
     "entity.name.type.module"
    ],
    "settings": {
-    "foreground": "#437c0f"
+    "foreground": "#00471c"
    }
   },
   {
@@ -1841,14 +1841,14 @@
   "enum": "#a44da5",
   "struct": "#a44da5",
   "typeParameter": "#a44da5",
-  "class.defaultLibrary": "#437c0f",
-  "variable.defaultLibrary": "#437c0f",
-  "function.defaultLibrary": "#437c0f",
+  "class.defaultLibrary": "#00471c",
+  "variable.defaultLibrary": "#00471c",
+  "function.defaultLibrary": "#00471c",
   "function": "#046d2f",
   "function.declaration": "#035d27",
   "method": "#026a54",
   "method.declaration": "#026a54",
-  "method.defaultLibrary": "#437c0f",
+  "method.defaultLibrary": "#00471c",
   "variable": "#1e4b8d",
   "variable.readonly": "#1e4b8d",
   "variable.declaration": "#0f3d7d",
@@ -1866,6 +1866,6 @@
   "newOperator": "#0475ac",
   "stringLiteral": "#328139",
   "numberLiteral": "#b440a7",
-  "customLiteral": "#383a42"
+  "customLiteral": "#0f3f5b"
  }
 }

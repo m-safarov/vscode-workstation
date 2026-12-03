@@ -21,7 +21,7 @@
   "constant": "#1e32a9",
   "regex": "#044e5a",
   "operator": "#5d235b",
-  "punctuation": "#352037",
+  "punctuation": "#412344",
   "comment": "#626a03",
   "docComment": "#515802",
   "invalid": "#a32538"
@@ -29,7 +29,7 @@
  "colors": {
   "foreground": "#1f1f24",
   "icon.foreground": "#1f1f24",
-  "editor.foreground": "#1f1f24",
+  "editor.foreground": "#193053",
   "editorWidget.foreground": "#1f1f24",
   "descriptionForeground": "#5d6c79",
   "disabledForeground": "#5d6c79aa",
@@ -678,7 +678,7 @@
     "emphasis"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -982,7 +982,7 @@
     "markup.italic"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -990,7 +990,7 @@
     "markup.strikethrough"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -998,7 +998,7 @@
     "markup.underline"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -1014,7 +1014,7 @@
     "meta.embedded"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -1022,7 +1022,7 @@
     "meta.embedded.assembly"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -1062,7 +1062,7 @@
     "meta.template.expression"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -1086,7 +1086,7 @@
     "punctuation.definition.tag"
    ],
    "settings": {
-    "foreground": "#352037"
+    "foreground": "#412344"
    }
   },
   {
@@ -1110,7 +1110,7 @@
     "punctuation.section.embedded"
    ],
    "settings": {
-    "foreground": "#352037"
+    "foreground": "#412344"
    }
   },
   {
@@ -1118,7 +1118,7 @@
     "punctuation.section.embedded.begin.php"
    ],
    "settings": {
-    "foreground": "#352037"
+    "foreground": "#412344"
    }
   },
   {
@@ -1126,7 +1126,7 @@
     "punctuation.section.embedded.end.php"
    ],
    "settings": {
-    "foreground": "#352037"
+    "foreground": "#412344"
    }
   },
   {
@@ -1134,7 +1134,7 @@
     "source.coffee.embedded"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -1174,7 +1174,7 @@
     "source.groovy.embedded"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -1535,7 +1535,7 @@
     "meta.jsx.children"
    ],
    "settings": {
-    "foreground": "#1f1f24"
+    "foreground": "#193053"
    }
   },
   {
@@ -1603,7 +1603,7 @@
     "punctuation.section.embedded"
    ],
    "settings": {
-    "foreground": "#352037"
+    "foreground": "#412344"
    }
   },
   {
@@ -1866,6 +1866,6 @@
   "newOperator": "#9a2792",
   "stringLiteral": "#0e8124",
   "numberLiteral": "#1e32a9",
-  "customLiteral": "#1f1f24"
+  "customLiteral": "#193053"
  }
 }

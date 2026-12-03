@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { readable, regularInk, usesDiagnosticHue, jsxInk, JSX_TAG_SCOPES, commentColor, toOklch } = require('./color.cjs');
+const { readable, syntaxInk, jsxInk, JSX_TAG_SCOPES, commentColor, toOklch } = require('./color.cjs');
 
 const SECTIONS = [{ name: 'Стартовые темы VS Code' }, { name: 'Тёмные', kind: 'dark' }, { name: 'Светлые', kind: 'light' }];
 
@@ -116,6 +116,11 @@ const COMMENT_SCOPES = ['comment', 'punctuation.definition.comment', 'comment.bl
   'punctuation.definition.block.tag.jsdoc', 'variable.other.jsdoc', 'entity.name.type.instance.jsdoc'];
 const isComment = scope => /(?:^|[.\s])comment(?:[.\s]|$)|jsdoc/.test(scope);
 const isDiagnostic = scope => /(?:^|\s)(?:invalid|markup\.deleted)(?:[.\s]|$)/.test(scope);
+const builtinAccent = theme => hex(theme.colors?.focusBorder) || hex(theme.colors?.['textLink.foreground'])
+  || hex(scopeColor(theme.tokenColors || [], SCOPES.keyword)) || undefined;
+const builtinForeground = (theme, kind, background) => syntaxInk(hex(theme.colors?.['editor.foreground'])
+  || hex(theme.tokenColors?.find(entry => entry.scope === undefined)?.settings?.foreground)
+  || (kind === 'light' ? '#1f1f1f' : '#d4d4d4'), background, builtinAccent(theme), 7);
 function builtinComment(theme, kind, background) {
   const source = hex(semanticColor(theme.semanticTokenColors || {}, 'comment'))
     || hex(scopeColor(theme.tokenColors || [], SCOPES.comment)) || (kind === 'light' ? '#008000' : '#6a9955');
@@ -130,6 +135,7 @@ function builtinJsx(theme, background) {
 function readableRules(theme, kind) {
   if (!theme) return [];
   const background = hex(theme.colors?.['editor.background']) || (kind === 'light' ? '#ffffff' : '#1e1e1e');
+  const accent = builtinAccent(theme);
   const rules = (theme.tokenColors || []).flatMap(rule => {
     const colour = hex(rule?.settings?.foreground);
     if (!colour || rule.scope === undefined) return [];
@@ -138,7 +144,7 @@ function readableRules(theme, kind) {
     for (const scope of scopes) {
       const comment = isComment(scope);
       const foreground = comment ? commentColor(colour, background) : isDiagnostic(scope) ? readable(colour, background)
-        : regularInk(colour, background, 4.6, /(?:^|\s)string(?:[.\s]|$)/.test(scope));
+        : syntaxInk(colour, background, accent, 4.6, /(?:^|\s)string(?:[.\s]|$)/.test(scope));
       if (foreground === colour && !comment) continue;
       if (!groups.has(foreground)) groups.set(foreground, []);
       groups.get(foreground).push(scope);
@@ -146,7 +152,8 @@ function readableRules(theme, kind) {
     return [...groups].map(([foreground, selected]) => ({ name: READABLE_RULE,
       scope: selected.length === scopes.length ? rule.scope : selected, settings: { foreground } }));
   });
-  rules.push({ name: READABLE_RULE, scope: JSX_TAG_SCOPES, settings: { foreground: builtinJsx(theme, background) } },
+  rules.push({ name: READABLE_RULE, scope: ['source', 'text.html', 'text.xml'], settings: { foreground: builtinForeground(theme, kind, background) } },
+    { name: READABLE_RULE, scope: JSX_TAG_SCOPES, settings: { foreground: builtinJsx(theme, background) } },
     { name: READABLE_RULE, scope: COMMENT_SCOPES, settings: { foreground: builtinComment(theme, kind, background) } });
   return rules;
 }
@@ -154,11 +161,13 @@ function readableRules(theme, kind) {
 function readableSemanticRules(theme, kind) {
   if (!theme) return {};
   const background = hex(theme.colors?.['editor.background']) || (kind === 'light' ? '#ffffff' : '#1e1e1e');
+  const accent = builtinAccent(theme);
   const rules = { comment: builtinComment(theme, kind, background) };
   for (const [selector, style] of Object.entries(theme.semanticTokenColors || {})) {
     const colour = hex(typeof style === 'string' ? style : style?.foreground);
-    if (!colour || !usesDiagnosticHue(colour) || selector === 'comment' || isDiagnostic(selector)) continue;
-    const foreground = regularInk(colour, background, 4.6, selector.startsWith('string'));
+    if (!colour || selector === 'comment' || isDiagnostic(selector)) continue;
+    const foreground = syntaxInk(colour, background, accent, 4.6, selector.startsWith('string'));
+    if (foreground === colour) continue;
     rules[selector] = typeof style === 'string' ? foreground : { ...style, foreground };
   }
   return rules;
@@ -173,9 +182,11 @@ function builtinSwatch(option, extensions = []) {
   if (option.userTheme || /high contrast/i.test(option.label || option.value)) {
     swatch.component = scopeColor(theme.tokenColors, [...JSX_TAG_SCOPES, 'entity.name.tag']) || swatch.foreground;
   } else {
+    const accent = builtinAccent(theme);
     for (const key of ['keyword', 'function', 'string', 'type']) {
-      if (swatch[key] !== swatch.foreground) swatch[key] = regularInk(swatch[key], swatch.background, 4.6, key === 'string');
+      swatch[key] = syntaxInk(swatch[key], swatch.background, accent, 4.6, key === 'string');
     }
+    swatch.foreground = builtinForeground(theme, option.kind, swatch.background);
     swatch.comment = builtinComment(theme, option.kind, swatch.background);
     swatch.component = builtinJsx(theme, swatch.background);
   }

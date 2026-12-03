@@ -7,8 +7,8 @@
   "functionDeclaration": "#5d2aaa",
   "functionCall": "#6a3bbb",
   "method": "#872ca2",
-  "variableDeclaration": "#0b438e",
-  "variable": "#1c529e",
+  "variableDeclaration": "#07408b",
+  "variable": "#194f9b",
   "parameter": "#8a359e",
   "property": "#017195",
   "type": "#a04295",
@@ -29,7 +29,7 @@
  "colors": {
   "foreground": "#2a3440",
   "icon.foreground": "#2a3440",
-  "editor.foreground": "#2a3440",
+  "editor.foreground": "#023a45",
   "editorWidget.foreground": "#2a3440",
   "descriptionForeground": "#526374",
   "disabledForeground": "#526374aa",
@@ -570,7 +570,7 @@
   "symbolIcon.textForeground": "#2a3440",
   "symbolIcon.typeParameterForeground": "#a04295",
   "symbolIcon.unitForeground": "#9147a6",
-  "symbolIcon.variableForeground": "#1c529e",
+  "symbolIcon.variableForeground": "#194f9b",
   "errorLens.errorBackground": "#00000000",
   "errorLens.errorBackgroundLight": "#00000000",
   "errorLens.errorMessageBackground": "#00000000",
@@ -609,8 +609,8 @@
   "terminal.ansiBrightGreen": "#1b663c",
   "terminal.ansiYellow": "#766202",
   "terminal.ansiBrightYellow": "#685a0d",
-  "terminal.ansiBlue": "#1c529e",
-  "terminal.ansiBrightBlue": "#1f4d8d",
+  "terminal.ansiBlue": "#194f9b",
+  "terminal.ansiBrightBlue": "#1c4a8b",
   "terminal.ansiMagenta": "#9d3f92",
   "terminal.ansiBrightMagenta": "#883d83",
   "terminal.ansiCyan": "#016a7d",
@@ -678,7 +678,7 @@
     "emphasis"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -982,7 +982,7 @@
     "markup.italic"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -990,7 +990,7 @@
     "markup.strikethrough"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -998,7 +998,7 @@
     "markup.underline"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -1014,7 +1014,7 @@
     "meta.embedded"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -1022,7 +1022,7 @@
     "meta.embedded.assembly"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -1062,7 +1062,7 @@
     "meta.template.expression"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -1134,7 +1134,7 @@
     "source.coffee.embedded"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -1158,7 +1158,7 @@
     "source.css variable"
    ],
    "settings": {
-    "foreground": "#1c529e"
+    "foreground": "#194f9b"
    }
   },
   {
@@ -1174,7 +1174,7 @@
     "source.groovy.embedded"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -1478,7 +1478,7 @@
     "variable.legacy.builtin.python"
    ],
    "settings": {
-    "foreground": "#1c529e"
+    "foreground": "#194f9b"
    }
   },
   {
@@ -1535,7 +1535,7 @@
     "meta.jsx.children"
    ],
    "settings": {
-    "foreground": "#2a3440"
+    "foreground": "#023a45"
    }
   },
   {
@@ -1668,7 +1668,7 @@
     "variable.other.object"
    ],
    "settings": {
-    "foreground": "#1c529e"
+    "foreground": "#194f9b"
    }
   },
   {
@@ -1677,7 +1677,7 @@
     "meta.definition.variable variable.other.readwrite"
    ],
    "settings": {
-    "foreground": "#0b438e"
+    "foreground": "#07408b"
    }
   },
   {
@@ -1849,10 +1849,10 @@
   "method": "#872ca2",
   "method.declaration": "#872ca2",
   "method.defaultLibrary": "#147560",
-  "variable": "#1c529e",
-  "variable.readonly": "#1c529e",
-  "variable.declaration": "#0b438e",
-  "variable.declaration.readonly": "#0b438e",
+  "variable": "#194f9b",
+  "variable.readonly": "#194f9b",
+  "variable.declaration": "#07408b",
+  "variable.declaration.readonly": "#07408b",
   "parameter": "#8a359e",
   "property": "#017195",
   "enumMember": "#9147a6",
@@ -1866,6 +1866,6 @@
   "newOperator": "#0a738a",
   "stringLiteral": "#207741",
   "numberLiteral": "#9147a6",
-  "customLiteral": "#2a3440"
+  "customLiteral": "#023a45"
  }
 }

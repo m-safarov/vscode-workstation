@@ -95,7 +95,7 @@ async function run(){
     progress('[aster-editor] studio flow ok');
     const rgbColor=hex=>'rgb('+[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(', ')+')';
     const background=theme=>rgbColor(theme.colors['editor.background']);
-    const {usesDiagnosticHue}=require('../extensions/aster-appearance/color.cjs');
+    const {usesDiagnosticHue,toOklch}=require('../extensions/aster-appearance/color.cjs');
     const ordinaryNames=['Workspace','name','message','render','count','About'];
     const renderedNames=()=>connection.evaluate(`(() => [...document.querySelectorAll('.view-line span')]
       .filter(node => !node.children.length && ${JSON.stringify(ordinaryNames)}.includes(node.textContent.trim()))
@@ -106,7 +106,9 @@ async function run(){
         names=await renderedNames();
         return ordinaryNames.every(name=>names.some(item=>item.name===name))&&names.every(({color})=>{
           const hex='#'+(color.match(/\d+/g)||[]).slice(0,3).map(value=>Number(value).toString(16).padStart(2,'0')).join('');
-          return /^#[0-9a-f]{6}$/.test(hex)&&!usesDiagnosticHue(hex);
+          if(!/^#[0-9a-f]{6}$/.test(hex)||usesDiagnosticHue(hex))return false;
+          const [lightness,chroma]=toOklch(hex);
+          return chroma>=.045&&lightness<=.925;
         });
       },'ordinary identifiers have distinct colours from diagnostics in '+theme,10000);
       return names;

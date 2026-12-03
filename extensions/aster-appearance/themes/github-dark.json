@@ -7,7 +7,7 @@
   "functionDeclaration": "#ddbfff",
   "functionCall": "#d2a8ff",
   "method": "#eaa0e8",
-  "variableDeclaration": "#c5e4ff",
+  "variableDeclaration": "#95c6ee",
   "variable": "#a5d6ff",
   "parameter": "#75d0e7",
   "property": "#79c0ff",
@@ -29,7 +29,7 @@
  "colors": {
   "foreground": "#e6edf3",
   "icon.foreground": "#e6edf3",
-  "editor.foreground": "#e6edf3",
+  "editor.foreground": "#bbd6ff",
   "editorWidget.foreground": "#e6edf3",
   "descriptionForeground": "#8b949e",
   "disabledForeground": "#8b949eaa",
@@ -609,8 +609,8 @@
   "terminal.ansiBrightGreen": "#a8e2ac",
   "terminal.ansiYellow": "#adde65",
   "terminal.ansiBrightYellow": "#b7e17f",
-  "terminal.ansiBlue": "#80a6d0",
-  "terminal.ansiBrightBlue": "#92b3d6",
+  "terminal.ansiBlue": "#6fa7e2",
+  "terminal.ansiBrightBlue": "#84b4e5",
   "terminal.ansiMagenta": "#eaa0e8",
   "terminal.ansiBrightMagenta": "#e9aeea",
   "terminal.ansiCyan": "#56d4dd",
@@ -678,7 +678,7 @@
     "emphasis"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -982,7 +982,7 @@
     "markup.italic"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -990,7 +990,7 @@
     "markup.strikethrough"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -998,7 +998,7 @@
     "markup.underline"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -1014,7 +1014,7 @@
     "meta.embedded"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -1022,7 +1022,7 @@
     "meta.embedded.assembly"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -1062,7 +1062,7 @@
     "meta.template.expression"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -1134,7 +1134,7 @@
     "source.coffee.embedded"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -1174,7 +1174,7 @@
     "source.groovy.embedded"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -1535,7 +1535,7 @@
     "meta.jsx.children"
    ],
    "settings": {
-    "foreground": "#e6edf3"
+    "foreground": "#bbd6ff"
    }
   },
   {
@@ -1677,7 +1677,7 @@
     "meta.definition.variable variable.other.readwrite"
    ],
    "settings": {
-    "foreground": "#c5e4ff"
+    "foreground": "#95c6ee"
    }
   },
   {
@@ -1851,8 +1851,8 @@
   "method.defaultLibrary": "#58c7c7",
   "variable": "#a5d6ff",
   "variable.readonly": "#a5d6ff",
-  "variable.declaration": "#c5e4ff",
-  "variable.declaration.readonly": "#c5e4ff",
+  "variable.declaration": "#95c6ee",
+  "variable.declaration.readonly": "#95c6ee",
   "parameter": "#75d0e7",
   "property": "#79c0ff",
   "enumMember": "#7ecafe",
@@ -1866,6 +1866,6 @@
   "newOperator": "#c88af3",
   "stringLiteral": "#81e689",
   "numberLiteral": "#7ecafe",
-  "customLiteral": "#e6edf3"
+  "customLiteral": "#bbd6ff"
  }
 }
