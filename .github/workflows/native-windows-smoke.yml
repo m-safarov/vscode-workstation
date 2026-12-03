@@ -1,0 +1,100 @@
+name: Native Windows VS Code smoke
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'bin/**'
+      - 'config/**'
+      - 'extensions/**'
+      - 'scripts/**'
+      - 'resources/**'
+      - 'rules/**'
+      - 'agents/**'
+      - 'skills/**'
+      - 'tests/test-install-paths.mjs'
+      - 'tests/test-vscode-profile.mjs'
+      - 'tests/test-bootstrap.ps1'
+      - 'tests/test-installer-preflight.mjs'
+      - 'tests/test-rollback.mjs'
+      - 'tests/test-audit-regressions.mjs'
+      - 'tests/test-quiet-completion.mjs'
+      - 'tests/test-windows-native-smoke.ps1'
+      - 'tests/windows-native-smoke/**'
+      - 'tests/extension-settings-host.cjs'
+      - 'tests/settings-audit-host.cjs'
+      - 'tests/editor-tooling-host.cjs'
+      - 'tests/auto-import-host.cjs'
+      - 'tests/calm-typescript-editor.cjs'
+      - 'tests/ide-profile/fixture/package*.json'
+      - 'tests/test-github-panel*.mjs'
+      - 'tests/ide-profile/fixture/**'
+      - 'tests/ide-profile/*.cjs'
+      - '.github/workflows/native-windows-smoke.yml'
+      - 'package.json'
+      - 'README.md'
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'bin/**'
+      - 'config/**'
+      - 'extensions/**'
+      - 'scripts/**'
+      - 'resources/**'
+      - 'rules/**'
+      - 'agents/**'
+      - 'skills/**'
+      - 'tests/test-install-paths.mjs'
+      - 'tests/test-vscode-profile.mjs'
+      - 'tests/test-bootstrap.ps1'
+      - 'tests/test-installer-preflight.mjs'
+      - 'tests/test-rollback.mjs'
+      - 'tests/test-audit-regressions.mjs'
+      - 'tests/test-quiet-completion.mjs'
+      - 'tests/test-windows-native-smoke.ps1'
+      - 'tests/windows-native-smoke/**'
+      - 'tests/extension-settings-host.cjs'
+      - 'tests/settings-audit-host.cjs'
+      - 'tests/editor-tooling-host.cjs'
+      - 'tests/auto-import-host.cjs'
+      - 'tests/calm-typescript-editor.cjs'
+      - 'tests/ide-profile/fixture/package*.json'
+      - 'tests/test-github-panel*.mjs'
+      - 'tests/ide-profile/fixture/**'
+      - 'tests/ide-profile/*.cjs'
+      - '.github/workflows/native-windows-smoke.yml'
+      - 'package.json'
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+        ide: ['1.147.0', '1.149.0']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Smoke orchestration guards
+        run: node --test tests/windows-native-smoke/test-controller.mjs tests/windows-native-smoke/test-full-catalog.mjs
+      - name: Install official pinned VS Code and test real open, shutdown and reopen
+        shell: pwsh
+        run: ./tests/test-windows-native-smoke.ps1 -IdeVersion ${{ matrix.ide }}
+      - name: Upload real IDE report and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-smoke-${{ matrix.os }}-${{ matrix.ide }}
+          path: ${{ runner.temp }}/workstation-native-smoke-artifacts
+          if-no-files-found: warn
+          retention-days: 7

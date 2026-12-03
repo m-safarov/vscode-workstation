@@ -1,0 +1,20 @@
+{
+  "servers": {
+    "chrome-devtools-mcp": {
+      "type": "stdio",
+      "command": "${NODE_EXE}",
+      "args": [
+        "${USER_HOME}/.vscode-workstation/config/mcp-runtime/node_modules/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js"
+      ],
+      "env": {}
+    },
+    "workstation-github-mcp": {
+      "type": "stdio",
+      "command": "${NODE_EXE}",
+      "args": [
+        "${USER_HOME}/.vscode-workstation/config/mcp-runtime/workstation-github-mcp.mjs"
+      ],
+      "env": {}
+    }
+  }
+}

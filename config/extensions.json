@@ -1,0 +1,178 @@
+[
+  {
+    "id": "google.google-antigravity",
+    "name": "Google Antigravity",
+    "description": "Official Google chat and coding agent for Visual Studio Code.",
+    "category": "AI",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "bradgashler.htmltagwrap",
+    "name": "htmltagwrap",
+    "description": "Wraps selected code with HTML tags",
+    "category": "Other",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "bradlc.vscode-tailwindcss",
+    "name": "Tailwind CSS IntelliSense",
+    "description": "Intelligent Tailwind CSS tooling for VS Code",
+    "category": "Linters",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "dbaeumer.vscode-eslint",
+    "name": "ESLint",
+    "description": "Shows the project's ESLint problems while typing; it uses the project's own ESLint and config and does not format code.",
+    "category": "Linters",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "dsznajder.es7-react-js-snippets",
+    "name": "ES7+ React/Redux/React-Native snippets",
+    "description": "Extensions for React, React-Native and Redux in JS/TS with ES7+ syntax. Customizable. Built-in integration with prettier.",
+    "category": "Snippets",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "EditorConfig.EditorConfig",
+    "name": "EditorConfig",
+    "description": "Applies project .editorconfig indentation and whitespace settings; Prettier respects the same file.",
+    "category": "Other",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "edwinhuish.better-comments-next",
+    "name": "Better Comments Next",
+    "description": "Improve your code commenting by annotating with alert, informational, TODOs, and more!",
+    "category": "Other",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "esbenp.prettier-vscode",
+    "name": "Prettier - Code formatter",
+    "description": "Code formatter using prettier",
+    "category": "Formatters",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "kisstkondoros.vscode-gutter-preview",
+    "name": "Image preview",
+    "description": "Shows image preview in the gutter and on hover",
+    "category": "Other",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "ms-ceintl.vscode-language-pack-ru",
+    "name": "Russian Language Pack for Visual Studio Code",
+    "description": "Language pack extension for Russian",
+    "category": "Language Packs",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "ms-vscode.live-server",
+    "name": "Live Preview",
+    "description": "Previews a static HTML page from a local server inside the editor or in the browser.",
+    "category": "Other",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "pkief.material-icon-theme",
+    "name": "Material Icon Theme",
+    "description": "Material Design Icons for Visual Studio Code",
+    "category": "Themes",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "Prisma.prisma",
+    "name": "Prisma",
+    "description": "Syntax highlighting, formatting, validation and jump-to-definition for Prisma schema files (.prisma) in Next.js and Node.js projects.",
+    "category": "Programming Languages",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "redhat.vscode-yaml",
+    "name": "YAML",
+    "description": "YAML language support with JSON Schema validation for Docker Compose, GitHub Actions, OpenAPI and Node.js/Next.js config files.",
+    "category": "Programming Languages",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "usernamehw.errorlens",
+    "name": "Error Lens",
+    "description": "Improve highlighting of errors, warnings and other language diagnostics.",
+    "category": "Other",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "vincaslt.highlight-matching-tag",
+    "name": "Highlight Matching Tag",
+    "description": "Highlights paired HTML and JSX tags with a subtle underline.",
+    "category": "Other",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "vitest.explorer",
+    "name": "Vitest",
+    "description": "Runs and debugs the project's Vitest tests from the Testing view; it starts only in a project with Vitest.",
+    "category": "Testing",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "yoavbls.pretty-ts-errors",
+    "name": "Pretty TypeScript Errors",
+    "description": "Shows TypeScript errors in a readable, formatted hover with highlighted types.",
+    "category": "Programming Languages",
+    "source": "gallery",
+    "trackLatest": true
+  },
+  {
+    "id": "workstation.calm-typescript",
+    "name": "Calm TypeScript",
+    "version": "3.5.3",
+    "description": "Calm, readable errors and warnings (soft squiggles, visible Error Lens) with a short highlight after Ctrl+S.",
+    "category": "Programming Languages",
+    "source": "local-vsix"
+  },
+  {
+    "id": "workstation.git-branch-panel",
+    "name": "Git Branch Panel",
+    "version": "1.16.0",
+    "description": "GitHub panel in Explorer: commit, push, pull, branches, pull requests and npm scripts under your GitHub account.",
+    "category": "Other",
+    "source": "local-vsix"
+  },
+  {
+    "id": "workstation.stability-helper",
+    "name": "Workstation Stability",
+    "version": "1.6.0",
+    "description": "Applies and checks the managed settings in the IDE profile and keeps the interface addon after IDE updates.",
+    "category": "Other",
+    "source": "local-vsix"
+  },
+  {
+    "id": "workstation.aster-appearance",
+    "name": "Aster Atelier",
+    "version": "2.1.0",
+    "description": "22 eye-friendly themes (12 dark, 10 light) and 10 coding fonts with ligatures in one studio.",
+    "category": "Other",
+    "source": "local-vsix"
+  }
+]

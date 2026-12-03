@@ -1,0 +1,42 @@
+[
+  {
+    "key": "tab",
+    "command": "acceptSelectedSuggestion",
+    "when": "editorTextFocus && suggestWidgetVisible && suggestWidgetHasFocusedSuggestion && !editorReadonly && !tabMovesFocus"
+  },
+  {
+    "key": "ctrl+alt+f",
+    "command": "editor.action.formatDocument",
+    "when": "editorTextFocus && !editorReadonly"
+  },
+  {
+    "key": "shift+alt+f",
+    "command": "editor.action.formatDocument",
+    "when": "editorTextFocus && !editorReadonly"
+  },
+  {
+    "key": "ctrl+space",
+    "command": "editor.action.triggerSuggest",
+    "when": "editorTextFocus && !editorReadonly"
+  },
+  {
+    "key": "alt+space",
+    "command": "editor.action.triggerSuggest",
+    "when": "editorTextFocus && !editorReadonly"
+  },
+  {
+    "key": "ctrl+z",
+    "command": "undo",
+    "when": "editorTextFocus && !editorReadonly && antigravity.inlineDiffCanUndo && !antigravity.hasActiveDiff && config.antigravity.enableInlineDiff == false"
+  },
+  {
+    "key": "ctrl+y",
+    "command": "redo",
+    "when": "editorTextFocus && !editorReadonly && antigravity.inlineDiffCanRedo && !antigravity.hasActiveDiff && config.antigravity.enableInlineDiff == false"
+  },
+  {
+    "key": "ctrl+shift+z",
+    "command": "redo",
+    "when": "!isMac && editorTextFocus && !editorReadonly && antigravity.inlineDiffCanRedo && !antigravity.hasActiveDiff && config.antigravity.enableInlineDiff == false"
+  }
+]

@@ -1,0 +1,21 @@
+{
+  "full": {
+    "description": "The complete extension catalog; every entry is installed.",
+    "include": "all"
+  },
+  "lite": {
+    "description": "Formatting, Tailwind IntelliSense, Russian UI, Aster Atelier, icons and Workstation helpers. Filters new installations only; never uninstalls extensions.",
+    "include": [
+      "google.google-antigravity",
+      "bradlc.vscode-tailwindcss",
+      "esbenp.prettier-vscode",
+      "workstation.calm-typescript",
+      "workstation.stability-helper",
+      "workstation.aster-appearance",
+      "workstation.git-branch-panel",
+      "ms-ceintl.vscode-language-pack-ru",
+      "pkief.material-icon-theme"
+    ],
+    "omittedRationale": "React snippets, image previews and editor decorations remain available through full. The Google chat is included in both profiles."
+  }
+}

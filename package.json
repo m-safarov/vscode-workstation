@@ -1,0 +1,69 @@
+{
+  "name": "vscode-workstation-setup",
+  "version": "4.0.0",
+  "description": "VS Code Workstation setup for Windows",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/m-safarov/vscode-workstation.git"
+  },
+  "homepage": "https://github.com/m-safarov/vscode-workstation#readme",
+  "bugs": "https://github.com/m-safarov/vscode-workstation/issues",
+  "keywords": [
+    "vscode",
+    "developer-setup",
+    "dotfiles",
+    "installer",
+    "react",
+    "typescript"
+  ],
+  "author": "Workstation Contributors",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "./bin/workstation-setup.js",
+  "bin": {
+    "workstation-setup": "./bin/workstation-setup.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "config",
+    "rules",
+    "skills",
+    "scripts",
+    "extensions",
+    "resources",
+    "!resources/mcp-runtime/node_modules",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node bin/workstation-setup.js",
+    "install-setup": "node bin/workstation-setup.js install",
+    "doctor": "node bin/workstation-setup.js doctor",
+    "quiet-completion": "node bin/workstation-setup.js quiet-completion",
+    "backup": "node bin/workstation-setup.js backup",
+    "test": "node --import ./tests/helpers/non-windows.mjs --test tests/test-installer.mjs tests/test-jsonc.mjs tests/test-git-guards.mjs tests/test-github-panel.mjs tests/test-github-panel-collaboration.mjs tests/test-secrets-audit.mjs tests/test-quiet-completion.mjs tests/test-setup-automation.mjs tests/test-stability.mjs tests/test-update.mjs tests/test-profile-conflicts.mjs tests/test-install-paths.mjs tests/test-calm-typescript.mjs tests/test-install-recovery.mjs tests/test-audit-regressions.mjs tests/test-rollback.mjs tests/test-project-overrides.mjs tests/test-extension-profiles.mjs tests/windows-native-smoke/test-controller.mjs tests/windows-native-smoke/test-full-catalog.mjs tests/test-installer-preflight.mjs tests/test-install-modes.mjs tests/test-script-staging.mjs tests/test-branding-migration.mjs tests/test-github-auth.mjs tests/test-editor-tooling.mjs tests/test-clean-extensions.mjs tests/test-gallery-compatibility.mjs tests/test-verified-extension-install.mjs tests/test-system-resources.mjs tests/test-source-integrity.mjs tests/test-questions.mjs tests/test-personal-config-preservation.mjs tests/test-comment-and-report-guards.mjs tests/test-aster-appearance.mjs tests/test-aster-studio.mjs tests/test-aster-themes.mjs tests/test-aster-comments.mjs tests/test-aster-cli-install.mjs tests/test-live-download-cleanup.mjs tests/test-configuration-audit.mjs tests/test-retired-extensions.mjs tests/test-setup-cleanup.mjs tests/test-full-reset.mjs tests/test-macos-setup.mjs tests/test-settings-audit.mjs tests/test-inline-diff-undo.mjs tests/test-install-completeness-and-rollback.mjs tests/test-performance-and-retirements.mjs tests/test-bootstrap-progress.mjs tests/test-ai-recovery.mjs tests/test-profile-completeness.mjs tests/test-v316-upgrades.mjs tests/test-vscode-profile.mjs",
+    "lint": "npx --yes oxlint@1.93.0 bin lib scripts extensions/git-branch-panel/src extensions/aster-appearance extensions/workstation-stability extensions/calm-typescript",
+    "test:coverage": "node scripts/run-test-coverage.cjs",
+    "test:report-guards": "node --test tests/test-comment-and-report-guards.mjs",
+    "test:recovery-guards": "node tests/run-recovery-guards.cjs",
+    "test:mcp": "node --test tests/test-mcp-runtime.mjs",
+    "test:browser": "node --test tests/test-agent-browser-smoke.mjs",
+    "test:powershell": "node -e \"const { spawnSync } = require('child_process'); const hasPwsh = !spawnSync('where', ['pwsh'], { windowsHide: true }).status; const bin = hasPwsh ? 'pwsh' : 'powershell'; process.exit(spawnSync(bin, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests/test-font-staging.ps1'], { stdio: 'inherit' }).status);\"",
+    "build:stability": "node scripts/package-stability.cjs",
+    "build:appearance": "node scripts/build-aster.cjs && node scripts/build-aster-icon.cjs && node scripts/package-aster.cjs",
+    "build:calm-typescript": "node scripts/package-calm-typescript.cjs",
+    "test:bootstrap": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test-bootstrap.ps1",
+    "test:calm-typescript:editor": "node tests/calm-typescript-editor.cjs",
+    "test:windows:native": "pwsh -NoProfile -File tests/test-windows-native-smoke.ps1",
+    "test:ide:profile": "node tests/ide-profile/controller.cjs",
+    "test:editor-tooling": "node tests/calm-typescript-editor.cjs --tooling",
+    "test:extension-settings": "node tests/calm-typescript-editor.cjs --extension-settings",
+    "test:profile-keybindings": "node tests/calm-typescript-editor.cjs --profile-keybindings"
+  },
+  "engines": {
+    "node": ">=24.0.0",
+    "npm": ">=10.0.0"
+  }
+}

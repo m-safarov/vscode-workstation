@@ -1,0 +1,184 @@
+{
+  "name": "git-branch-panel",
+  "displayName": "Git Branch Panel",
+  "description": "Панели VS Code для Git, GitHub и npm. Commits, push и pull requests от активного аккаунта GitHub CLI. Запуск npm-скриптов из package.json в терминале VS Code.",
+  "version": "1.16.0",
+  "publisher": "workstation",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:workstationGithubPanel",
+    "onView:workstationNpmScripts",
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "files": [
+    "extension.js",
+    "package.nls.json",
+    "package.nls.ru.json",
+    "src/text.js",
+    "src/shell.js",
+    "src/git-runner.js",
+    "src/git-terminal.js",
+    "src/git-errors.js",
+    "src/git-state.js",
+    "src/github-api.js",
+    "src/github-cli.js",
+    "src/commit-suggest.js",
+    "src/identity.js",
+    "src/npm-scripts.js",
+    "src/panel-provider.js",
+    "src/webview-html.js",
+    "src/webview/view.css",
+    "src/webview/view.js",
+    "src/actions/common.js",
+    "src/actions/commit-push.js",
+    "src/actions/merge.js",
+    "src/actions/branches.js",
+    "src/actions/pull-requests.js",
+    "src/actions/repository.js",
+    "README.md",
+    "icon.png",
+    "LICENSE.txt"
+  ],
+  "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "type": "webview",
+          "id": "workstationGithubPanel",
+          "name": "GitHub"
+        },
+        {
+          "id": "workstationNpmScripts",
+          "name": "%npmScripts.view%"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "workstationNpmScripts",
+        "contents": "%npmScripts.empty%"
+      }
+    ],
+    "commands": [
+      {
+        "command": "workstationGithubPanel.refresh",
+        "title": "%githubPanel.refresh%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "workstationNpmScripts.refresh",
+        "title": "%npmScripts.refresh%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "workstationNpmScripts.run",
+        "title": "%npmScripts.run%",
+        "icon": "$(play)"
+      },
+      {
+        "command": "workstationNpmScripts.stop",
+        "title": "%npmScripts.stop%",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "workstationNpmScripts.restart",
+        "title": "%npmScripts.restart%",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "workstationNpmScripts.pin",
+        "title": "%npmScripts.pin%",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "workstationNpmScripts.unpin",
+        "title": "%npmScripts.unpin%",
+        "icon": "$(pinned)"
+      },
+      {
+        "command": "workstationNpmScripts.openUrl",
+        "title": "%npmScripts.openUrl%",
+        "icon": "$(link-external)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "workstationGithubPanel.refresh",
+          "when": "view == workstationGithubPanel",
+          "group": "navigation"
+        },
+        {
+          "command": "workstationNpmScripts.refresh",
+          "when": "view == workstationNpmScripts",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "workstationNpmScripts.run",
+          "when": "view == workstationNpmScripts && viewItem =~ /^script(\\.pinned)?$/",
+          "group": "inline"
+        },
+        {
+          "command": "workstationNpmScripts.openUrl",
+          "when": "view == workstationNpmScripts && viewItem =~ /^serving(\\.pinned)?$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "workstationNpmScripts.restart",
+          "when": "view == workstationNpmScripts && viewItem =~ /^(running|serving)(\\.pinned)?$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "workstationNpmScripts.stop",
+          "when": "view == workstationNpmScripts && viewItem =~ /^(running|serving)(\\.pinned)?$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "workstationNpmScripts.pin",
+          "when": "view == workstationNpmScripts && viewItem =~ /^(script|running|serving)$/",
+          "group": "navigation"
+        },
+        {
+          "command": "workstationNpmScripts.unpin",
+          "when": "view == workstationNpmScripts && viewItem =~ /^(script|running|serving)\\.pinned$/",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "workstationNpmScripts.pin",
+          "when": "false"
+        },
+        {
+          "command": "workstationNpmScripts.unpin",
+          "when": "false"
+        },
+        {
+          "command": "workstationNpmScripts.run",
+          "when": "false"
+        },
+        {
+          "command": "workstationNpmScripts.stop",
+          "when": "false"
+        },
+        {
+          "command": "workstationNpmScripts.restart",
+          "when": "false"
+        },
+        {
+          "command": "workstationNpmScripts.openUrl",
+          "when": "false"
+        }
+      ]
+    }
+  },
+  "icon": "icon.png"
+}

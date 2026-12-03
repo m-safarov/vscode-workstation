@@ -1,0 +1,23 @@
+{
+  "capturedBy": "VS Code Stable 1.149.0 x64 on Windows, isolated profiles",
+  "captureDate": "2026-12-04",
+  "source": "Native editor screenshots from the local VS Code migration verification",
+  "files": [
+    {
+      "file": "vscode-first-entry.png",
+      "sha256": "1b3c36cd0cbe0a9df2fbb9b0ed01f80783e8e1c19d4e436206ed331f2ad1c21a"
+    },
+    {
+      "file": "vscode-google-right.png",
+      "sha256": "0968ad4497f0467446ce060774967f1248a11adf481d5e8080eea83cbff5d9c2"
+    },
+    {
+      "file": "vscode-dark-layout.png",
+      "sha256": "8d049f9356c139b09bcea4db41c0d6678ccb615daeafe63190705bf406531108"
+    },
+    {
+      "file": "vscode-autoimport-zod.png",
+      "sha256": "719519392aed1ce952315c6fe4aaee9965c3de3cf76f8e19aa3a5b5297a10632"
+    }
+  ]
+}

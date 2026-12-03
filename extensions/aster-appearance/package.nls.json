@@ -1,0 +1,12 @@
+{
+  "description": "22 eye-friendly themes (12 dark, 10 light) and 10 coding fonts with ligatures, in one studio.",
+  "command.open": "Aster Atelier: Themes and Fonts",
+  "command.selectTheme": "Aster Atelier: Select Theme",
+  "command.export": "Aster Atelier: Export Appearance",
+  "command.import": "Aster Atelier: Import Appearance",
+  "config.fontStyle": "Code font style: normal, italic, or italic/bold for comments, keywords or declarations. The weight stays as set in editor.fontWeight.",
+  "config.theme": "Aster palette in use. Choose it in Aster Atelier: Themes and Fonts or in the IDE theme picker (themes named Aster …).",
+  "config.brightness": "Colourfulness of Aster code colours in percent (-30 to 30).",
+  "config.contrast": "Lightness distance of Aster code colours from the editor background in percent (-20 to 30). Text never drops below 4.5:1.",
+  "config.uiFont": "Use the editor font for the whole interface (menus, panels, tabs)."
+}

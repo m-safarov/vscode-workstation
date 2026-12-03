@@ -1,0 +1,65 @@
+name: Real VS Code documentation screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['config/**', 'extensions/**', 'lib/**', 'tests/auto-import-host.cjs', 'tests/calm-typescript-editor.cjs', '.github/workflows/docs-screenshots.yml']
+  pull_request:
+    paths: ['config/**', 'extensions/**', 'lib/**', 'tests/auto-import-host.cjs', 'tests/calm-typescript-editor.cjs', '.github/workflows/docs-screenshots.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Provision official VS Code Stable
+        shell: pwsh
+        run: |
+          $version = '1.149.0'
+          $zip = Join-Path $env:RUNNER_TEMP 'vscode-docs.zip'
+          $install = Join-Path $env:RUNNER_TEMP 'vscode-docs'
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri "https://update.code.visualstudio.com/$version/win32-x64-archive/stable" -OutFile $zip -TimeoutSec 180
+              break
+            } catch {
+              if ($attempt -eq 3) { throw }
+              Start-Sleep -Seconds (2 * $attempt)
+            }
+          }
+          New-Item -ItemType Directory -Path $install | Out-Null
+          tar.exe -xf $zip -C $install
+          if ($LASTEXITCODE -ne 0) { throw 'VS Code archive could not be extracted' }
+          $exe = Join-Path $install 'Code.exe'
+          $signature = Get-AuthenticodeSignature -LiteralPath $exe
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation(?:,|$)') {
+            throw 'VS Code signature or publisher is invalid'
+          }
+          "WORKSTATION_VSCODE_PATH=$exe" >> $env:GITHUB_ENV
+      - name: Capture accepted auto-import in a real editor
+        shell: pwsh
+        run: |
+          $results = Join-Path $env:RUNNER_TEMP 'workstation-docs-screenshots'
+          New-Item -ItemType Directory -Path $results | Out-Null
+          $env:WORKSTATION_PROFILE_RESULT = Join-Path $results 'auto-import.json'
+          npm run build:stability
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/calm-typescript-editor.cjs --auto-imports
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path (Join-Path $results 'auto-import-zod.png'))) { throw 'The native screenshot is missing' }
+      - name: Upload screenshots and editor report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workstation-docs-screenshots
+          path: ${{ runner.temp }}/workstation-docs-screenshots
+          if-no-files-found: error
+          retention-days: 14

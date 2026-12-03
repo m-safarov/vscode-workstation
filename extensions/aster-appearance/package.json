@@ -1,0 +1,238 @@
+{
+  "name": "aster-appearance",
+  "displayName": "Aster Atelier",
+  "publisher": "workstation",
+  "version": "2.1.0",
+  "description": "%description%",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.107.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "icon": "icon.png",
+  "main": "./extension.cjs",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "asterAppearance.open",
+        "title": "%command.open%"
+      },
+      {
+        "command": "asterAppearance.selectTheme",
+        "title": "%command.selectTheme%"
+      },
+      {
+        "command": "asterAppearance.export",
+        "title": "%command.export%"
+      },
+      {
+        "command": "asterAppearance.import",
+        "title": "%command.import%"
+      }
+    ],
+    "menus": {
+      "extension/context": [
+        {
+          "command": "asterAppearance.open",
+          "when": "extension == workstation.aster-appearance",
+          "group": "navigation"
+        },
+        {
+          "command": "asterAppearance.selectTheme",
+          "when": "extension == workstation.aster-appearance",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Aster Atelier",
+      "properties": {
+        "asterAppearance.fontStyle": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "italic",
+            "comments",
+            "keywords",
+            "accent",
+            "bold-keywords",
+            "bold-names"
+          ],
+          "default": "normal",
+          "scope": "application",
+          "description": "%config.fontStyle%"
+        },
+        "asterAppearance.theme": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "%config.theme%"
+        },
+        "asterAppearance.brightness": {
+          "type": "integer",
+          "default": 0,
+          "minimum": -30,
+          "maximum": 30,
+          "scope": "application",
+          "description": "%config.brightness%"
+        },
+        "asterAppearance.contrast": {
+          "type": "integer",
+          "default": 0,
+          "minimum": -20,
+          "maximum": 30,
+          "scope": "application",
+          "description": "%config.contrast%"
+        },
+        "asterAppearance.uiFont": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%config.uiFont%"
+        }
+      }
+    },
+    "themes": [
+      {
+        "id": "Aster One Dark Pro",
+        "label": "Aster One Dark Pro",
+        "uiTheme": "vs-dark",
+        "path": "./themes/one-dark-pro.json"
+      },
+      {
+        "id": "Aster One Dark Obsidian",
+        "label": "Aster One Dark Obsidian",
+        "uiTheme": "vs-dark",
+        "path": "./themes/one-dark-obsidian.json"
+      },
+      {
+        "id": "Aster One Dark Carbon",
+        "label": "Aster One Dark Carbon",
+        "uiTheme": "vs-dark",
+        "path": "./themes/one-dark-carbon.json"
+      },
+      {
+        "id": "Aster Dracula",
+        "label": "Aster Dracula",
+        "uiTheme": "vs-dark",
+        "path": "./themes/dracula.json"
+      },
+      {
+        "id": "Aster Tokyo Night",
+        "label": "Aster Tokyo Night",
+        "uiTheme": "vs-dark",
+        "path": "./themes/tokyo-night.json"
+      },
+      {
+        "id": "Aster Catppuccin Mocha",
+        "label": "Aster Catppuccin Mocha",
+        "uiTheme": "vs-dark",
+        "path": "./themes/catppuccin-mocha.json"
+      },
+      {
+        "id": "Aster GitHub Dark",
+        "label": "Aster GitHub Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/github-dark.json"
+      },
+      {
+        "id": "Aster Darcula",
+        "label": "Aster Darcula",
+        "uiTheme": "vs-dark",
+        "path": "./themes/darcula.json"
+      },
+      {
+        "id": "Aster Xcode Dark",
+        "label": "Aster Xcode Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/xcode-dark.json"
+      },
+      {
+        "id": "Aster Noctis",
+        "label": "Aster Noctis",
+        "uiTheme": "vs-dark",
+        "path": "./themes/noctis.json"
+      },
+      {
+        "id": "Aster Andromeda",
+        "label": "Aster Andromeda",
+        "uiTheme": "vs-dark",
+        "path": "./themes/andromeda.json"
+      },
+      {
+        "id": "Aster Bluloco Dark",
+        "label": "Aster Bluloco Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/bluloco-dark.json"
+      },
+      {
+        "id": "Aster Latte Mist",
+        "label": "Aster Latte Mist",
+        "uiTheme": "vs",
+        "path": "./themes/latte-mist.json"
+      },
+      {
+        "id": "Aster Catppuccin Latte",
+        "label": "Aster Catppuccin Latte",
+        "uiTheme": "vs",
+        "path": "./themes/catppuccin-latte.json"
+      },
+      {
+        "id": "Aster Latte Cream",
+        "label": "Aster Latte Cream",
+        "uiTheme": "vs",
+        "path": "./themes/latte-cream.json"
+      },
+      {
+        "id": "Aster One Light",
+        "label": "Aster One Light",
+        "uiTheme": "vs",
+        "path": "./themes/one-light.json"
+      },
+      {
+        "id": "Aster GitHub Light",
+        "label": "Aster GitHub Light",
+        "uiTheme": "vs",
+        "path": "./themes/github-light.json"
+      },
+      {
+        "id": "Aster Tokyo Night Light",
+        "label": "Aster Tokyo Night Light",
+        "uiTheme": "vs",
+        "path": "./themes/tokyo-night-light.json"
+      },
+      {
+        "id": "Aster Bluloco Light",
+        "label": "Aster Bluloco Light",
+        "uiTheme": "vs",
+        "path": "./themes/bluloco-light.json"
+      },
+      {
+        "id": "Aster Flexoki Light",
+        "label": "Aster Flexoki Light",
+        "uiTheme": "vs",
+        "path": "./themes/flexoki-light.json"
+      },
+      {
+        "id": "Aster IntelliJ Light",
+        "label": "Aster IntelliJ Light",
+        "uiTheme": "vs",
+        "path": "./themes/intellij-light.json"
+      },
+      {
+        "id": "Aster Xcode Light",
+        "label": "Aster Xcode Light",
+        "uiTheme": "vs",
+        "path": "./themes/xcode-light.json"
+      }
+    ]
+  }
+}

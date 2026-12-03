@@ -1,0 +1,98 @@
+name: Setup checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Oxlint (errors fail, warnings are shown)
+        run: npm run lint
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Shared profile, JSONC, themes and Git on macOS
+        env:
+          # The default macOS temp folder sits behind the /var symlink, which setup refuses on purpose.
+          TMPDIR: ${{ runner.temp }}
+        run: node --test tests/test-macos-setup.mjs tests/test-vscode-profile.mjs tests/test-jsonc.mjs tests/test-aster-themes.mjs tests/test-github-panel.mjs
+      - name: Exercise the platform guard with an actual POSIX executable
+        run: node --test --test-name-pattern="Actual CLI hashbang" tests/test-comment-and-report-guards.mjs
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+        node: ['24', '26']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Check the local installer without applying it (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./scripts/bootstrap.ps1 -LocalSource -SkipGitHubConnect -DryRun
+      - name: Check the local installer without applying it (PowerShell 7)
+        shell: pwsh
+        run: ./scripts/bootstrap.ps1 -LocalSource -SkipGitHubConnect -DryRun
+      - name: VS Code discovery and isolated user-data checks
+        run: node --test tests/test-install-paths.mjs tests/test-vscode-profile.mjs
+      - name: Installer, settings, rules, backup and guards
+        shell: bash
+        run: |
+          set +e
+          npm test > "$RUNNER_TEMP/workstation-tests.log" 2>&1
+          test_status=$?
+          cat "$RUNNER_TEMP/workstation-tests.log"
+          if [ "$test_status" -ne 0 ]; then
+            node -e 'const fs = require("node:fs"); for (const line of fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/)) if (/not ok|error:|Error:|AssertionError|expected:|actual:|✖/.test(line)) console.log("::error::" + line.replace(/%/g, "%25").replace(/\r/g, "%0D"));' "$RUNNER_TEMP/workstation-tests.log"
+          fi
+          exit "$test_status"
+      - name: Portable font staging checks
+        run: npm run test:powershell
+      - name: Production Git Panel VSIX contents and missing-media preflight
+        shell: pwsh
+        run: ./tests/test-git-panel-vsix.ps1
+      - name: Windows PowerShell 5.1 Git Panel VSIX packaging
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\test-git-panel-vsix.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Windows PowerShell 5.1 bootstrap modes, failures and source refresh
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\test-bootstrap.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Windows PowerShell 5.1 font registration and repeat
+        shell: powershell
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'workstation-font-error.json'
+          foreach ($run in 1, 2) {
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\scripts\install-font.ps1 -ManifestPath .\config\font.json -ErrorReportPath $report
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Save test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-checks-${{ matrix.os }}-node-${{ matrix.node }}
+          path: ${{ runner.temp }}/workstation-tests.log
+          if-no-files-found: warn
+          retention-days: 7

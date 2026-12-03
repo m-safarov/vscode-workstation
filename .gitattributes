@@ -1,0 +1,30 @@
+* text=auto eol=lf
+/extensions/aster-appearance/fonts/** -text
+*.ttf binary
+*.vsix binary
+resources/mcp-runtime/** -text -whitespace
+
+# The setup archive (codeload ZIP of one commit) carries only what an install needs.
+# Fonts ship inside the Aster VSIX; setup registers them from the installed extension.
+/tests export-ignore
+/docs export-ignore
+/services export-ignore
+/.github export-ignore
+/extensions/aster-appearance/media export-ignore
+/extensions/aster-appearance/fonts/cascadiacode export-ignore
+/extensions/aster-appearance/fonts/firacode export-ignore
+/extensions/aster-appearance/fonts/geistmono export-ignore
+/extensions/aster-appearance/fonts/ibmplexmono export-ignore
+/extensions/aster-appearance/fonts/iosevka export-ignore
+/extensions/aster-appearance/fonts/maplemono export-ignore
+/extensions/aster-appearance/fonts/monaspacekrypton export-ignore
+/extensions/aster-appearance/fonts/recmono export-ignore
+/extensions/aster-appearance/fonts/victormono export-ignore
+/scripts/aster-color-registry.json export-ignore
+/scripts/build-aster.cjs export-ignore
+/scripts/build-aster-icon.cjs export-ignore
+/scripts/package-aster.cjs export-ignore
+/scripts/package-git-panel.cjs export-ignore
+/scripts/build-aster-guide.cjs export-ignore
+/scripts/fetch-aster-fonts.cjs export-ignore
+/scripts/inspect-aster-font.py export-ignore

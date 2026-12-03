@@ -1,0 +1,46 @@
+name: Aster appearance in VS Code
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  actual-ide:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Package and ownership regressions
+        run: node --test tests/test-aster-appearance.mjs tests/test-personal-config-preservation.mjs tests/test-stability.mjs
+      - name: Every tracked file inventory and JSON/JavaScript syntax
+        run: node scripts/audit-tracked-files.cjs > tracked-file-audit.json
+      - name: Every tracked PowerShell script syntax
+        shell: powershell
+        run: ./scripts/audit-powershell-syntax.ps1
+      - name: Actual installer SHA-256 without optional PowerShell modules
+        shell: powershell
+        run: ./tests/test-aster-font-hash.ps1
+      - name: Official VS Code install and rendered themes and panel
+        shell: pwsh
+        env:
+          ASTER_VERIFY_FONT_INSTALL: '1'
+        run: ./tests/test-windows-native-smoke.ps1 -AppearanceOnly
+      - name: Actual host evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aster-vscode-windows
+          path: ${{ runner.temp }}/workstation-native-smoke-artifacts
+          if-no-files-found: warn
+      - name: Complete tracked-file inventory evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: complete-tracked-file-inventory
+          path: tracked-file-audit.json
+          if-no-files-found: warn

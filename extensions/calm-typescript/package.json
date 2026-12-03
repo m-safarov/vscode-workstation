@@ -1,0 +1,55 @@
+{
+  "name": "calm-typescript",
+  "displayName": "Calm TypeScript",
+  "publisher": "workstation",
+  "version": "3.5.3",
+  "description": "Спокойные ошибки JS/TS, плавный курсор и мягкая подсветка после Ctrl+S.",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.107.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.cjs",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "calmTypeScript.resetManagedSettings",
+        "title": "Calm TypeScript: Reset Managed Editor Settings"
+      }
+    ],
+    "configuration": {
+      "title": "Calm TypeScript",
+      "properties": {
+        "calmTypeScript.quietMode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show diagnostics on every affected line at calm, readable opacity (errors ~70%), including Error Lens text. Validation, IntelliSense and build checks stay enabled."
+        },
+        "calmTypeScript.smoothTyping": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable native smooth caret animation, smooth blinking and scrolling."
+        },
+        "calmTypeScript.typingPulse": {
+          "type": "boolean",
+          "default": true,
+          "description": "Briefly highlight the latest newly typed character without changing source text."
+        },
+        "calmTypeScript.savePulse": {
+          "type": "boolean",
+          "default": true,
+          "description": "After a manual save (Ctrl+S), softly highlight the cursor lines for 300 ms. Auto Save stays silent."
+        }
+      }
+    }
+  },
+  "icon": "icon.png"
+}
