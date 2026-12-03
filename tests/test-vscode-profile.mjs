@@ -48,7 +48,8 @@ test('VS Code update preserves editor state and MCP credentials, and restores ex
   assert.equal(currentMcp.servers['chrome-devtools-mcp'].type, 'stdio');
   assert.equal(currentMcp.inputs[0].id, 'input');
   assert.equal(fs.readFileSync(state, 'utf8'), 'opaque fixture state');
-  assert.equal(runDoctor(options).ok, true);
+  const doctor = runDoctor(options);
+  assert.deepEqual(doctor.failures.map(check => check.name), process.platform === 'win32' ? [] : ['Windows OS']);
 
   restoreBackup(result.backupInfo.backupDir, paths);
   assert.equal(fs.readFileSync(paths.settingsJson, 'utf8'), settings);
