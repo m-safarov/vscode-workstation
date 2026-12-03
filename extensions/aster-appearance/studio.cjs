@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const uiStyle = require('./ui-style.cjs');
 const { SECTIONS } = require('./swatches.cjs');
@@ -31,6 +32,7 @@ const primary = family => String(family || '').split(',')[0].trim().replace(/^([
 const nameKey = name => String(name).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const fontNames = font => new Set([font.family, ...font.localNames, ...font.files.flatMap(file => file.families || [])].map(nameKey));
 const ERRORS = { 'apply-theme': 'Тема не применена', 'apply-tune': 'Яркость и контраст не применены', 'apply-font': 'Шрифт не применён' };
+const SAMPLE_FILES = [['src', 'folder.svg', '▸'], ['Counter.tsx', 'react_ts.svg', 'TS'], ['styles.css', 'css.svg', 'CSS']];
 
 // The studio is one webview. Its page is written once; afterwards the
 // extension only posts state, so a click never reloads the page, its scroll
@@ -157,6 +159,7 @@ function createStudio(host) {
     }
     if (message?.type === 'ready') enqueue(init).catch(warn);
     else if (message?.type === 'export' || message?.type === 'import') void host.transfer(message.type);
+    else if (message?.type === 'preview-workbench') void vscode.commands.executeCommand('workbench.action.selectTheme').then(undefined, warn);
     else if (message?.type === 'apply-theme') applyTheme(message.value);
     else if (message?.type === 'apply-tune') void run('apply-tune', async () => {
       await host.applyTune({ brightness: message.brightness, contrast: message.contrast });
@@ -174,26 +177,40 @@ function createStudio(host) {
   // for its state and restores its own scroll position.
   function open() {
     if (panel) { panel.reveal(); return; }
-    panel = vscode.window.createWebviewPanel('asterAtelier', 'Aster Atelier', vscode.ViewColumn.One, { enableScripts: true, localResourceRoots: [vscode.Uri.file(root)] });
+    const iconTheme = read('workbench.iconTheme') === 'material-icon-theme'
+      ? vscode.extensions?.getExtension?.('PKief.material-icon-theme') : undefined;
+    const iconRoot = iconTheme ? path.join(iconTheme.extensionPath, 'icons') : null;
+    const roots = iconRoot ? [root, iconRoot] : [root];
+    panel = vscode.window.createWebviewPanel('asterAtelier', 'Aster Atelier', vscode.ViewColumn.One, { enableScripts: true, localResourceRoots: roots.map(directory => vscode.Uri.file(directory)) });
     disposables = [panel.webview.onDidReceiveMessage(receive), panel.onDidDispose(closed)];
-    panel.webview.html = page(vscode, panel.webview, root);
+    panel.webview.html = page(vscode, panel.webview, root, iconRoot);
   }
   return { open, update, dispose() { panel?.dispose?.(); } };
 }
 
-function page(vscode, webview, root) {
+function page(vscode, webview, root, iconRoot) {
   const nonce = crypto.randomBytes(24).toString('hex');
   const uri = name => webview.asWebviewUri(vscode.Uri.file(path.join(root, name))).toString();
+  const files = SAMPLE_FILES.map(([name, icon, fallback]) => {
+    const file = iconRoot && path.join(iconRoot, icon);
+    const image = file && fs.existsSync(file) ? `<img src="${webview.asWebviewUri(vscode.Uri.file(file))}" alt="">`
+      : `<span class="file-symbol" aria-hidden="true">${fallback}</span>`;
+    return `<span class="sample-file">${image}${name}</span>`;
+  }).join('');
   const uiFont = uiStyle.addonReady(vscode.env?.appRoot)
     ? '<label class="check"><input id="uiFont" type="checkbox"> Использовать этот шрифт для интерфейса VS Code</label>'
     : '<input id="uiFont" type="checkbox" hidden>';
   return `<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="${uri('panel.css')}"><title>Aster Atelier</title></head><body><main id="studio">
 <header><img src="${uri('icon.png')}" width="44" height="44" alt=""><div><h1>Aster Atelier</h1><p>Темы и шрифты для VS Code</p></div></header>
-<section><h2>Тема</h2>
+<section><h2>Темы</h2>
+<p class="hint theme-hint">Наведите курсор или выберите карточку клавиатурой, чтобы увидеть тему. Нажмите карточку, чтобы выбрать её для применения.</p>
+<div class="theme-dock">
+<div class="actions theme-actions"><output id="themePreviewLabel" aria-live="polite"></output><button id="previewWorkbench" class="secondary" type="button">Просмотр в VS Code</button><button id="applyTheme" type="button" disabled>Применить тему</button><button id="cancelTheme" class="secondary" type="button" disabled>Отмена</button></div>
+<div id="themeDemo" aria-label="Предпросмотр оформления"><div class="sample-files" aria-label="Пример значков файлов">${files}</div><div class="sample-editor"><div class="sample-tab">Counter.tsx</div><pre id="tunePreview" class="code" aria-label="Пример кода в выбранной теме">${TUNE_PREVIEW}</pre></div></div>
+</div>
 <div id="gallery" role="group" aria-label="Темы"></div>
 <h3 class="tune-title">Цвета кода темы Aster</h3>
 <div class="controls tune"><label>Яркость цветов кода <output id="brightnessValue"></output><input id="brightness" type="range" min="-30" max="30" step="5"></label><label>Контраст кода <output id="contrastValue"></output><input id="contrast" type="range" min="-20" max="30" step="5"></label></div>
-<pre id="tunePreview" class="code" aria-label="Пример кода в выбранной теме">${TUNE_PREVIEW}</pre>
 <p id="tuneHint" class="hint" role="status"></p><div class="actions"><button id="applyTune" type="button" disabled>Применить яркость и контраст</button><button id="cancelTune" class="secondary" type="button" disabled>Отмена</button></div></section>
 <section><h2>Шрифт</h2><select id="font" aria-label="Шрифт"></select><p id="fontNote" class="hint"></p><p id="availability" class="hint" role="status"></p>
 <div class="controls"><label>Размер<input id="size" type="number" min="8" max="40" step="1"></label><div class="field"><span id="weightLabel" class="label">Толщина</span><div class="stepper" role="group" aria-labelledby="weightLabel"><button id="weightDown" class="secondary" type="button" aria-label="Тоньше">−</button><output id="weightValue" aria-live="polite"></output><button id="weightUp" class="secondary" type="button" aria-label="Толще">+</button></div></div><label>Начертание<select id="style">${FONT_STYLES.map(style => `<option value="${style.value}">${style.label}</option>`).join('')}</select></label></div>

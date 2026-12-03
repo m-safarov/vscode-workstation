@@ -20,6 +20,7 @@ const RUSSIAN = {
   abortRebase: 'Отменить rebase',
   deleteBranch: 'Удалить ветку', deleteScope: 'Область удаления', scopeBoth: 'Локально и в GitHub', scopeLocal: 'Только локально', scopeRemote: 'Только в GitHub', deleteButton: 'Удалить', noBranches: 'Нет веток для удаления', active: 'активная',
   fixAuthor: 'Исправить автора и отправить', signIn: 'Войти в GitHub', signInRepo: 'Войти в GitHub', switchAccount: 'Сменить аккаунт GitHub', syncGitCredentials: 'Войти в GitHub',
+  accountSignedOut: 'GitHub CLI · вход не выполнен', accountUnavailable: 'Не удалось проверить GitHub CLI', retryAccount: 'Проверить аккаунт GitHub',
   author: 'Автор commits', authorOwner: 'владелец репозитория', authorAccount: 'аккаунт GitHub CLI', authorGit: 'из git config', authorNotGitHub: 'не аккаунт GitHub: войди в GitHub', authorSignIn: 'не задан: войди в GitHub', authorNone: 'не задан: подключи репозиторий GitHub',
 };
 
@@ -38,6 +39,7 @@ const ENGLISH = {
   abortRebase: 'Cancel rebase',
   deleteBranch: 'Delete branch', deleteScope: 'Delete scope', scopeBoth: 'Local and GitHub', scopeLocal: 'Local only', scopeRemote: 'GitHub only', deleteButton: 'Delete', noBranches: 'No branches to delete', active: 'active',
   fixAuthor: 'Fix author and push', signIn: 'Sign in to GitHub', signInRepo: 'Sign in to GitHub', switchAccount: 'Switch GitHub account', syncGitCredentials: 'Sign in to GitHub',
+  accountSignedOut: 'GitHub CLI · signed out', accountUnavailable: 'Could not verify GitHub CLI', retryAccount: 'Check GitHub account',
   author: 'Commit author', authorOwner: 'repository owner', authorAccount: 'GitHub CLI account', authorGit: 'from git config', authorNotGitHub: 'not a GitHub account: sign in to GitHub', authorSignIn: 'not set: sign in to GitHub', authorNone: 'not set: connect a GitHub repository',
 };
 
@@ -129,6 +131,16 @@ function renderBody(ui) {
     <div class="branch-checklist" id="deleteChecklist"></div>
     <button class="btn btn-danger" id="deleteButton" disabled>${ui.deleteButton}</button>`;
   return `
+<div class="account-card" id="accountCard" hidden>
+  <img class="account-avatar" id="accountAvatar" referrerpolicy="no-referrer" alt="" width="24" height="24" hidden>
+  <div class="account-label" aria-live="polite">
+    <strong id="accountName"></strong>
+    <span class="account-handle" id="accountHandle" hidden></span>
+  </div>
+  <button class="refresh-btn" id="signInAccountButton" data-command="signIn" type="button" aria-label="${ui.signIn}" title="${ui.signIn}" hidden>${ICONS.user}</button>
+  <button class="refresh-btn" id="switchAccountButton" data-command="switchAccount" type="button" aria-label="${ui.switchAccount}" title="${ui.switchAccount}" hidden>${ICONS.switchAccount}</button>
+  <button class="refresh-btn" id="retryAccountButton" data-command="refresh" type="button" aria-label="${ui.retryAccount}" title="${ui.retryAccount}" hidden>${ICONS.refresh}</button>
+</div>
 <div class="status-bar" id="notice" hidden>
   <div class="status-head">
     <span class="status-icon" id="noticeIcon" aria-hidden="true"></span>
@@ -161,9 +173,6 @@ function renderBody(ui) {
   </div>
 </div>
 <div id="blocks">${block('commit', ui.commit, true, commit)}${block('push', ui.sync, true, push)}${block('switch', ui.switchBranch, false, switchBranch)}${block('new', ui.newBranch, false, newBranch)}${block('receive', ui.receive, false, receive)}${block('pr', ui.pullRequest, false, pr)}${block('delete', ui.deleteBranch, false, remove)}
-</div>
-<div class="account-actions" id="accountActions">
-  <button class="btn btn-secondary account-switch-btn" id="switchAccountButton" data-command="switchAccount" type="button">${ICONS.switchAccount}<span>${ui.switchAccount}</span></button>
 </div>`;
 }
 
@@ -174,7 +183,7 @@ function renderHtml() {
 <html lang="${isRussian() ? 'ru' : 'en'}">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.githubusercontent.com; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 ${readAsset('view.css')}</style>

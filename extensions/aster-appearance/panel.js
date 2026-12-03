@@ -6,13 +6,13 @@ const $=id=>document.getElementById(id);
 // color.cjs is loaded before this file: AsterColor is the colour math the
 // extension itself uses, so the previews show exactly the editor's colours.
 let view=null, applied=null, fontBusy=false, tuneBusy=false, previewId=0, weight=400, outside=null;
+let hoverTheme=null, focusTheme=null;
 const grids=new Map(), cardParts=new Map(), loadedPreviews=new Map();
 const saved=api.getState()||{};
 const remember=patch=>{Object.assign(saved,patch);api.setState(saved);};
 const signed=value=>(value>0?'+':'')+value+'%';
 
-// ---- Theme gallery: starter themes, followed by dark and light palettes.
-// A click (or Enter on the focused card) applies the theme at once.
+// ---- Theme gallery: preview the selection before writing editor settings.
 const SWATCH=['background','foreground','keyword','function','string','type','comment'];
 function span(className,text){const item=document.createElement('span');item.className=className;item.textContent=text;return item;}
 function line(...parts){const item=span('line','');item.append(...parts);return item;}
@@ -29,19 +29,36 @@ function card(option){
   const label=span('label',''),tag=span('tag','IDE'),name=span('name','');
   name.append(label,tag,span('badge','сейчас'));
   button.append(sample,name);cardParts.set(button,{label,tag});paint(button,option);
+  button.addEventListener('pointerenter',event=>{
+    if(event.pointerType==='touch')return;
+    hoverTheme=button.dataset.value;renderThemePreview();
+  });
+  button.addEventListener('pointerleave',()=>{
+    if(hoverTheme!==button.dataset.value)return;
+    hoverTheme=null;renderThemePreview();
+  });
+  button.addEventListener('focus',()=>{
+    if(!button.matches(':focus-visible'))return;
+    hoverTheme=null;focusTheme=button.dataset.value;renderThemePreview();
+  });
+  button.addEventListener('blur',()=>{
+    if(focusTheme!==button.dataset.value)return;
+    focusTheme=null;renderThemePreview();
+  });
   button.addEventListener('click',()=>chooseTheme(button.dataset.value));
   button.addEventListener('keydown',move);
   return button;
 }
 function buildGallery(){
-  $('gallery').replaceChildren(...view.sections.map(({name})=>{
+  const groups=view.sections.map(({name})=>{
     const list=view.themes.filter(option=>option.section===name);
     const block=document.createElement('div');block.className='group';
     if(name===view.sections[0].name)block.hidden=!list.length;
     const heading=document.createElement('h3');heading.append(span('title',name),span('note',String(list.length)));
     const grid=document.createElement('div');grid.className='grid';grid.append(...list.map(card));
     grids.set(name,grid);block.append(heading,grid);return block;
-  }));
+  });
+  $('gallery').replaceChildren(...groups);
   // A theme chosen outside the studio gets one more card, at its place by brightness.
   outside=card({label:'',value:'',swatch:{}});outside.hidden=true;
 }
@@ -54,7 +71,7 @@ function placeOutside(){
   const grid=grids.get(option.section),next=[...grid.children].find(item=>item!==outside&&Number(item.dataset.lightness)>option.lightness);
   grid.insertBefore(outside,next||null);
 }
-// Arrow keys only move the focus; nothing is applied until Enter or a click.
+// Arrow keys move focus. Activating a card changes only the sample.
 function move(event){
   const shown=shownCards(),index=shown.indexOf(event.currentTarget);
   const next={ArrowRight:index+1,ArrowDown:index+1,ArrowLeft:index-1,ArrowUp:index-1,Home:0,End:shown.length-1}[event.key];
@@ -64,47 +81,64 @@ function move(event){
   for(const item of shown)item.tabIndex=item===target?0:-1;
   target.focus();remember({focus:target.dataset.value});
 }
-// The clicked card is selected at once; the extension writes the newest click.
-const selectedValue=()=>saved.pendingTheme||applied.theme;
-const selectedTheme=()=>view.themes.find(option=>option.value===selectedValue())||applied.current;
+const selectedValue=()=>saved.themeDraft||saved.pendingTheme||applied.theme;
+const previewValue=()=>hoverTheme||focusTheme||selectedValue();
+const themeOption=value=>view.themes.find(option=>option.value===value)||applied.current;
+function renderThemePreview(){
+  const value=previewValue(),label=themeOption(value)?.label||value||'';
+  $('themePreviewLabel').textContent=(value===applied.theme?'Текущая тема: ':'Предпросмотр: ')+label;
+  paintCode();
+}
 function markThemes(){
   const shown=shownCards(),selected=selectedValue();
   const focusable=shown.find(item=>item.dataset.value===saved.focus)||shown.find(item=>item.dataset.value===selected)||shown[0];
   for(const item of shown){
-    const on=item.dataset.value===selected;
-    item.className='card'+(on?' applied':'')+(on&&saved.pendingTheme?' pending':'');
+    const value=item.dataset.value,on=value===selected,active=value===applied.theme;
+    item.className='card'+(active?' applied':'')+(on&&!active?' selected':'')+(value===saved.pendingTheme?' pending':'');
     item.setAttribute('aria-pressed',String(on));
     item.tabIndex=item===focusable?0:-1;
   }
+  const draft=saved.themeDraft&&saved.themeDraft!==saved.pendingTheme;
+  $('applyTheme').disabled=$('cancelTheme').disabled=!draft;
 }
 function chooseTheme(value){
-  if(!value||value===selectedValue())return;
-  remember({pendingTheme:value,focus:value});markThemes();renderTune();
+  if(!value)return;
+  hoverTheme=focusTheme=null;
+  if(value!==selectedValue())remember({themeDraft:value===applied.theme&&!saved.pendingTheme?null:value,focus:value});
+  markThemes();renderTune();
+}
+function commitTheme(){
+  if($('applyTheme').disabled)return;
+  const value=selectedValue();
+  remember({pendingTheme:value,themeDraft:null});markThemes();renderTune();
   say('Применяю тему…');
   api.postMessage({type:'apply-theme',value});
 }
 
 // ---- Code colours: the previews draw code in the selected theme, retuned
 // live by the sliders; only their Apply button writes brightness and contrast.
-const tunable=()=>selectedTheme()?.builtin===false;
+const tunable=()=>themeOption(selectedValue())?.builtin===false;
 const tuneValues=()=>({brightness:Number($('brightness').value),contrast:Number($('contrast').value)});
 const tunePending=()=>['brightness','contrast'].some(key=>tuneValues()[key]!==applied[key]);
 function paintCode(){
-  const option=selectedTheme(),style=$('studio').style;
+  const option=themeOption(previewValue()),style=$('studio').style;
   if(!option?.code)return;
-  const {brightness,contrast:shift}=tuneValues(),background=option.swatch.background;
-  style.setProperty('--c-background',background);style.setProperty('--c-foreground',option.swatch.foreground);
+  const {brightness,contrast:shift}=tuneValues(),{background,foreground,sidebar,sidebarText,tabs,border}=option.swatch;
+  style.setProperty('--c-background',background);style.setProperty('--c-foreground',foreground);
+  style.setProperty('--demo-sidebar',sidebar||background);style.setProperty('--demo-sidebar-text',sidebarText||foreground);
+  style.setProperty('--demo-tabs',tabs||background);style.setProperty('--demo-border',border||'var(--vscode-panel-border)');
   for(const [role,colour] of Object.entries(option.code))
     style.setProperty('--c-'+role,option.builtin?colour:AsterColor.codeInk(colour,background,brightness,shift,role==='comment'));
 }
 function renderTune(){
-  const can=tunable();
+  const can=tunable(),themePreview=selectedValue()!==applied.theme;
   $('brightness').disabled=$('contrast').disabled=tuneBusy||!can;
   $('brightnessValue').textContent=signed(tuneValues().brightness);$('contrastValue').textContent=signed(tuneValues().contrast);
-  $('applyTune').disabled=tuneBusy||!can||!tunePending();$('cancelTune').disabled=tuneBusy||!tunePending();
+  $('applyTune').disabled=tuneBusy||!can||!tunePending()||themePreview;$('cancelTune').disabled=tuneBusy||!tunePending();
   $('tuneHint').textContent=!can?'Яркость и контраст меняют только темы Aster.'
+    :themePreview&&tunePending()?'Сначала примените выбранную тему.'
     :tunePending()?'Пример уже показывает новые цвета. В редакторе они появятся после «Применить яркость и контраст».':'';
-  paintCode();
+  renderThemePreview();
 }
 function restoreTune(){$('brightness').value=applied.brightness;$('contrast').value=applied.contrast;}
 
@@ -190,6 +224,7 @@ function applyState(data){
   const tuneEdited=applied&&tunePending(),fontEdited=applied&&fontPending();
   applied=normalise(data);
   if(saved.pendingTheme===applied.theme)remember({pendingTheme:null});
+  if(saved.themeDraft===applied.theme)remember({themeDraft:null});
   fillFonts();
   if(!tuneEdited)restoreTune();
   if(!fontEdited||![...$('font').options].some(option=>option.value===fontValues().font))restoreFont();
@@ -223,9 +258,12 @@ window.addEventListener('message',async({data})=>{
 });
 let scrollTimer;
 for(const action of ['export','import'])$(action).addEventListener('click',()=>api.postMessage({type:action}));
+$('applyTheme').addEventListener('click',commitTheme);
+$('cancelTheme').addEventListener('click',()=>{hoverTheme=focusTheme=null;remember({themeDraft:null,focus:null});markThemes();renderTune();});
+$('previewWorkbench').addEventListener('click',()=>api.postMessage({type:'preview-workbench'}));
 window.addEventListener('scroll',()=>{clearTimeout(scrollTimer);scrollTimer=setTimeout(()=>remember({scrollY:window.scrollY}),100);});
 for(const key of ['brightness','contrast'])$(key).addEventListener('input',renderTune);
-$('applyTune').addEventListener('click',()=>{if(tuneBusy||!tunePending())return;tuneBusy=true;renderTune();say('Применяю яркость и контраст…');api.postMessage({type:'apply-tune',...tuneValues()});});
+$('applyTune').addEventListener('click',()=>{if($('applyTune').disabled)return;tuneBusy=true;renderTune();say('Применяю яркость и контраст…');api.postMessage({type:'apply-tune',...tuneValues()});});
 $('cancelTune').addEventListener('click',()=>{restoreTune();renderTune();});
 $('uiFont').addEventListener('change',renderFont);
 // A new family keeps the weight when it has it, otherwise takes its nearest.

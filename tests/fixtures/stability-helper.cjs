@@ -22,7 +22,7 @@ function load(tabs = []) {
     async update(key, value) { notices[key] = value; },
   } };
   const vscode = {
-    workspace: {},
+    workspace: { getConfiguration() { return { get(_key, fallback) { return fallback; } }; } },
     languages: { registerCompletionItemProvider() { return { dispose() {} }; } },
     window: {
       tabGroups: { all: [{tabs}], async close(closing, preserveFocus) {
@@ -56,6 +56,7 @@ function load(tabs = []) {
       if (name === './import-suggestions.cjs') return require(path.join(extensionPath, 'import-suggestions.cjs'));
       if (name === './ai-assistant.cjs') return require(path.join(extensionPath, 'ai-assistant.cjs'));
       if (name === './inline-diff-guard.cjs') return { watchInlineDiffUndo() {} };
+      if (name === './google-chat.cjs') return require(path.join(extensionPath, 'google-chat.cjs'));
       if (name === 'node:child_process') return { execFile(executable, args, options, callback) {
         const child = { executable, args, options, callback, killed: false, kill() { this.killed = true; } };
         processes.push(child);
@@ -71,7 +72,7 @@ function pass(name) { checks.push({ name, result: 'PASS' }); }
 (async () => {
   const first = load();
   assert.deepEqual([...first.registered.keys()].sort(), ['workstationStability.applySettings', 'workstationStability.configureAiApiKey', 'workstationStability.generateText',
-    'workstationStability.inspectConflicts', 'workstationStability.openConflict', 'workstationStability.questions', 'workstationStability.reconnectMcp', 'workstationStability.testAiConnection']);
+    'workstationStability.inspectConflicts', 'workstationStability.openConflict', 'workstationStability.openGoogleChat', 'workstationStability.questions', 'workstationStability.reconnectMcp', 'workstationStability.testAiConnection']);
   const declared = require(path.join(extensionPath, 'package.json')).contributes.commands.map(item => item.command);
   for (const command of declared) assert.ok(first.registered.has(command), command + ' is declared and registered');
   pass('Only live commands are registered: no extension repair or status scan');

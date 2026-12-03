@@ -182,17 +182,12 @@ async function followTheme() {
   return updateGlobal(vscode, changes, settings);
 }
 // Navigation never applies anything; only a click or Enter writes the theme.
-function pickTheme(starter) {
+function pickTheme() {
   const picker = vscode.window.createQuickPick(), current = currentTheme();
   const group = (label, list) => list.length ? [{ label, kind: vscode.QuickPickItemKind?.Separator ?? -1 }, ...list] : [];
   const item = option => ({ label: option.label, description: option.value === current ? 'текущая' : option.builtin ? 'тема IDE' : '', option });
-  if (starter) {
-    picker.title = 'Aster Atelier · Стартовые темы VS Code';
-    picker.items = starter.map(item);
-  } else {
-    const options = themeGallery();
-    picker.items = swatches.SECTIONS.flatMap(({ name }) => group(name, options.filter(o => o.section === name).map(item)));
-  }
+  const options = themeGallery();
+  picker.items = swatches.SECTIONS.flatMap(({ name }) => group(name, options.filter(o => o.section === name).map(item)));
   picker.placeholder = 'Тема меняется только по клику или Enter';
   picker.onDidAccept(() => {
     const picked = picker.selectedItems[0]?.option;
@@ -203,17 +198,22 @@ function pickTheme(starter) {
   picker.show();
 }
 
-async function showStarterThemes(context) {
-  const seen = 'starterThemesShown';
+async function showStarterStudio(context, studio) {
+  const seen = 'starterStudioShown';
   if (context.globalState.get?.(seen)) return;
   const file = path.join(os.homedir(), '.vscode-workstation', 'config', 'workstation-setup', 'editor-profile.json');
   let plan;
   try { plan = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; }
   if (plan?.onboardTheme !== true) return;
-  const starter = nativeThemeOptions();
-  if (starter.length !== STARTER_THEMES.length) return;
+  if (nativeThemeOptions().length !== STARTER_THEMES.length) return;
+  const storage = context.globalStorageUri.fsPath;
+  const marker = path.join(storage, 'starter-studio-shown');
+  await fs.promises.mkdir(storage, { recursive: true });
+  try { await fs.promises.writeFile(marker, '', { flag: 'wx' }); }
+  catch (error) { if (error.code === 'EEXIST') return; throw error; }
+  try { studio.open(); }
+  catch (error) { await fs.promises.unlink(marker); throw error; }
   await context.globalState.update(seen, true);
-  pickTheme(starter);
 }
 
 // Settings events are collected for 150 ms and handled once. Every handler is
@@ -299,6 +299,15 @@ function activate(context) {
     vscode.commands.registerCommand('asterAppearance.export', () => transfer('export')),
     vscode.commands.registerCommand('asterAppearance.import', () => transfer('import')),
     vscode.commands.registerCommand('asterAppearance.lastActivationTiming', () => activationTiming));
+  const status = vscode.window.createStatusBarItem?.('asterAppearance.open', vscode.StatusBarAlignment?.Right, 21);
+  if (status) {
+    status.name = 'Aster Atelier';
+    status.text = '$(paintcan) Aster';
+    status.tooltip = 'Aster Atelier';
+    status.command = 'asterAppearance.open';
+    status.show();
+    context.subscriptions.push(status);
+  }
   return enqueue(async () => {
     const scope = await require('./profiles.cjs').ensureAllProfiles(vscode, context);
     await context.globalState.update('applicationScopeVerification', scope);
@@ -306,7 +315,7 @@ function activate(context) {
     await syncTheme();
     await syncLook();
     writeUiStyle();
-    await showStarterThemes(context);
+    await showStarterStudio(context, studio);
   }).then(() => installBundledFonts(context).catch(error => console.warn('Aster Atelier fonts: ' + error.message)))
     .then(() => { activationTiming = { durationMs: Math.round(performance.now() - started), measuredAt: new Date().toISOString() }; })
     .catch(error => vscode.window.showErrorMessage('Aster Atelier: ' + error.message));

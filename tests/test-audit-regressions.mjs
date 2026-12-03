@@ -212,7 +212,7 @@ function panelFixture(t) {
   const vscode = { env: { language: 'en' }, workspace: { workspaceFolders: [{ uri: { fsPath: repo } }] }, window: {
     showWarningMessage: async (_message, _options, button) => button,
   } };
-  const messages = [], provider = new GithubPanelProvider(vscode, {});
+  const messages = [], provider = new GithubPanelProvider(vscode, {}, undefined, { authentication: { async getSession() { return null; } } });
   provider.resolveWebviewView({ webview: { postMessage: message => messages.push(message), onDidReceiveMessage: () => ({ dispose() {} }) } });
   const notices = level => messages.filter(message => message.type === 'notice' && message.level === level).map(message => message.text);
   return { ...f, repo, git, messages, notices, send: message => provider.handleMessage(message) };

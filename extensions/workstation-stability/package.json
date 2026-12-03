@@ -3,7 +3,7 @@
   "displayName": "Workstation Stability",
   "description": "Применяет профиль редактора и проверяет конфликты настроек.",
   "publisher": "workstation",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "engines": {
     "vscode": "^1.107.0"
   },
@@ -18,9 +18,20 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        { "id": "workstation-google-chat", "title": "Google Chat", "icon": "$(comment-discussion)" }
+      ]
+    },
     "configuration": {
       "title": "Workstation Stability",
       "properties": {
+        "workstationStability.googleChat.openOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Open the official Google Antigravity chat in the Secondary Side Bar when a VS Code window starts."
+        },
         "workstationStability.ai.enabled": {
           "type": "boolean",
           "default": false,
@@ -58,6 +69,10 @@
       }
     },
     "commands": [
+      {
+        "command": "workstationStability.openGoogleChat",
+        "title": "Workstation: Open Google Chat"
+      },
       {
         "command": "workstationStability.configureAiApiKey",
         "title": "Workstation: Configure AI API Key"

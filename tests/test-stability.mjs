@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, '..');
 const { buildVsix } = require('../scripts/package-stability.cjs');
 const { applyEditorProfile, vendorCompletionSettings, watchEditorProfile } = require('../extensions/workstation-stability/profile.cjs');
+const { registerGoogleChat } = require('../extensions/workstation-stability/google-chat.cjs');
 
 function editorProfile(t, options = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workstation-profile-'));
@@ -450,11 +451,12 @@ test('Published stability VSIX reproduces source bytes, its MIT license and shor
     }
     offset = start + size;
   }
-  assert.equal(names.length, 13);
+  assert.equal(names.length, 14);
   assert.ok(names.includes('extension/import-suggestions.cjs'), 'native import fixes are available from member completions');
   for (const retired of ['maintenance.cjs', 'gallery-updates.cjs', 'jelly-patch.cjs']) assert.ok(!names.includes('extension/' + retired), retired + ' is no longer shipped');
   assert.ok(names.includes('extension/ai-assistant.cjs'), 'the optional local AI SecretStorage helper ships with the stability helper');
   assert.ok(names.includes('extension/inline-diff-guard.cjs'), 'the inlineDiff undo guard ships with the stability helper');
+  assert.ok(names.includes('extension/google-chat.cjs'), 'startup can place the official Google chat in the Secondary Side Bar');
   assert.ok(names.includes('extension/questions.cjs'));
   assert.ok(names.includes('extension/icon.png'), 'The published extension includes its actual icon');
   assert.equal(result.bytes.readUInt32LE(offset), 0x02014b50);
@@ -463,6 +465,57 @@ test('Published stability VSIX reproduces source bytes, its MIT license and shor
 test('Global helper activation registers only live commands and uses the native VS Code reload', () => {
   const result = execFileSync(process.execPath, [path.join(root, 'tests/fixtures/stability-helper.cjs')], { encoding: 'utf8', timeout: 20000 });
   assert.equal(JSON.parse(result).passed, 5);
+});
+
+test('The official Google view opens once in the Secondary Side Bar and keeps an existing editor focused', async () => {
+  const { contributes } = require('../extensions/workstation-stability/package.json');
+  const container = contributes.viewsContainers.secondarySidebar[0];
+  assert.equal(contributes.configuration.properties['workstationStability.googleChat.openOnStartup'].default, true);
+  const calls = [];
+  let enabled = true;
+  let editor = {};
+  let officialViewId = 'antigravity.panel';
+  let openManually;
+  const context = { subscriptions: [] };
+  const vscode = {
+    workspace: { getConfiguration: () => ({ get: () => enabled }) },
+    window: { get activeTextEditor() { return editor; } },
+    extensions: { getExtension(id) {
+      assert.equal(id, 'google.google-antigravity');
+      return { packageJSON: { contributes: { views: { 'antigravity-sidebar': [{ id: officialViewId }] } } } };
+    } },
+    commands: {
+      registerCommand(id, callback) {
+        assert.equal(id, 'workstationStability.openGoogleChat');
+        openManually = callback;
+        return { dispose() {} };
+      },
+      async executeCommand(id, args) { calls.push([id, args]); },
+    },
+  };
+  const output = { appendLine() { assert.fail('Opening the native view should succeed'); } };
+  const move = ['vscode.moveViews', { viewIds: ['antigravity.panel'], destinationId: `workbench.view.extension.${container.id}` }];
+
+  await registerGoogleChat(vscode, context, output);
+  assert.deepEqual(calls, [move, ['workbench.action.focusActiveEditorGroup', undefined]]);
+  assert.equal(context.subscriptions.length, 1, 'The extension registers one manual command without persistent job subscriptions');
+
+  calls.length = 0;
+  editor = undefined;
+  await registerGoogleChat(vscode, context, output);
+  assert.deepEqual(calls, [move], 'An empty window opens the official chat');
+
+  calls.length = 0;
+  officialViewId = 'unrelated.view';
+  await registerGoogleChat(vscode, context, output);
+  assert.deepEqual(calls, [], 'An unavailable view leaves the window alone');
+
+  officialViewId = 'antigravity.panel';
+  enabled = false;
+  await registerGoogleChat(vscode, context, output);
+  assert.deepEqual(calls, [], 'An explicit preference disables startup opening');
+  await openManually();
+  assert.deepEqual(calls, [move], 'Manual command can still restore the right-side location after opting out');
 });
 
 test('The skill inventory contains only the active workstation skills', () => {

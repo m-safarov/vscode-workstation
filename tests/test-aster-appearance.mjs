@@ -116,38 +116,50 @@ test('selectTheme opens the click-only picker: navigation writes nothing, only a
   assert.equal(values['workbench.colorCustomizations'], undefined, 'no palette colours are copied into settings.json');
 });
 
-test('setup requests the four-theme picker once and ordinary startup keeps the existing theme', async () => {
+test('setup opens the full studio once, including after the old first-run picker was shown', async t => {
   const starter = ['Dark Modern', 'Solarized Dark', 'Light Modern', 'Solarized Light'];
-  const state = new Map(), values = { 'workbench.colorTheme': 'Solarized Light' };
-  let onboardTheme = false, shows = 0, picker;
+  const state = new Map([['starterThemesShown', true]]), values = { 'workbench.colorTheme': 'Solarized Light' };
+  let onboardTheme = false, shows = 0;
+  const webview = { asWebviewUri: uri => uri, onDidReceiveMessage() {} }, status = { show() {} };
+  const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'aster-startup-'));
+  t.after(() => fs.rmSync(storage, { recursive: true, force: true }));
   const vscode = {
     ConfigurationTarget: { Global: 1 },
+    Uri: { file: file => ({ fsPath: file, toString: () => file }) }, ViewColumn: { One: 1 }, StatusBarAlignment: { Right: 2 },
     extensions: { all: [{ packageJSON: { contributes: { themes: starter.map(id => ({ id })) } } }] },
     commands: { registerCommand: () => ({ dispose() {} }) },
     workspace: { onDidChangeConfiguration: () => ({ dispose() {} }), getConfiguration: () => ({
       get: key => values[key], inspect: key => ({ globalValue: values[key] }),
       update: async (key, value) => { values[key] = value; }
     }) },
-    window: { createQuickPick: () => picker = { onDidAccept() {}, show() { shows++; } }, showErrorMessage: message => assert.fail(message) }
+    window: {
+      createWebviewPanel: () => { shows++; return { webview, onDidDispose() {} }; },
+      createStatusBarItem: () => status,
+      createQuickPick: () => assert.fail('Setup must never open the quick picker'),
+      showErrorMessage: message => assert.fail(message)
+    }
   };
   const module = { exports: {} }, nativeRequire = createRequire(path.join(source, 'extension.cjs'));
   const requireFixture = name => {
     if (name === 'vscode') return vscode;
-    if (name === 'node:fs') return { readFileSync: () => JSON.stringify({ onboardTheme }) };
+    if (name === 'node:fs') return { readFileSync: () => JSON.stringify({ onboardTheme }), promises: fs.promises };
     if (name === './profiles.cjs') return { ensureAllProfiles: async () => ({ status: 'application-scoped' }) };
     if (name === './font-service.cjs') return { ensureBundled: async () => ({ added: [], failed: [] }) };
     return nativeRequire(name);
   };
   vm.runInNewContext(fs.readFileSync(path.join(source, 'extension.cjs'), 'utf8'), { module, exports: module.exports, require: requireFixture, setTimeout, clearTimeout, console });
-  const context = { extensionPath: source, subscriptions: [], globalStorageUri: { fsPath: os.tmpdir() },
+  const context = { extensionPath: source, subscriptions: [], globalStorageUri: { fsPath: storage },
     globalState: { get: key => state.get(key), update: async (key, value) => { state.set(key, value); } } };
   await module.exports.activate(context);
   assert.equal(shows, 0);
   onboardTheme = true;
   await module.exports.activate(context);
   assert.equal(shows, 1);
-  assert.deepEqual(Array.from(picker.items, row => row.label), starter);
+  assert.match(webview.html, /id="themeDemo".*id="tunePreview"/);
+  assert.match(webview.html, /id="applyTheme"/);
+  assert.equal(status.command, 'asterAppearance.open');
   assert.equal(values['workbench.colorTheme'], 'Solarized Light');
+  state.delete('starterStudioShown'); // VS Code's test host can clear the in-memory extension state at restart.
   await module.exports.activate(context);
   assert.equal(shows, 1);
 });
@@ -682,6 +694,7 @@ test('the four starter choices lead both views, and remaining themes retain thei
   const module = { exports: {} }, nativeRequire = createRequire(path.join(source, 'extension.cjs'));
   vm.runInNewContext(fs.readFileSync(path.join(source, 'extension.cjs'), 'utf8'), { module, exports: module.exports, console, setTimeout, clearTimeout,
     require: name => name === 'vscode' ? vscode : name === './profiles.cjs' ? { ensureAllProfiles: async () => ({ status: 'application-scoped' }) }
+      : name === 'node:fs' ? { readFileSync: () => '{"onboardTheme":false}' }
       : name === './font-service.cjs' ? { installed: async () => ({}), recorded: () => [], ensureBundled: async () => ({ added: [], failed: [] }) } : nativeRequire(name) });
   const options = module.exports.vscodeThemeOptions(vscode.extensions.all);
   assert.deepEqual(Array.from(options, option => option.label), ['Dark+', 'Light+']);
@@ -717,11 +730,13 @@ test('every theme card carries its real colours: Aster palettes and the IDE them
   const swatches = require('../extensions/aster-appearance/swatches.cjs'), themes = require('../extensions/aster-appearance/themes.cjs');
   for (const theme of themes.THEMES) {
     const swatch = swatches.asterSwatch(theme);
-    assert.deepEqual(Object.keys(swatch), swatches.KEYS);
+    assert.deepEqual(Object.keys(swatch), [...swatches.KEYS, 'sidebar', 'sidebarText', 'tabs', 'border']);
     for (const [key, value] of Object.entries(swatch)) assert.match(value, /^#[0-9a-f]{6}$/, theme.name + ' ' + key);
     assert.equal(swatch.background, theme.colors['editor.background'].slice(0, 7).toLowerCase());
     assert.equal(swatch.keyword, theme.roles.keyword);
     assert.equal(swatch.function, theme.roles.functionCall);
+    assert.equal(swatch.sidebar, theme.colors['sideBar.background'].slice(0, 7).toLowerCase());
+    assert.equal(swatch.tabs, theme.colors['editorGroupHeader.tabsBackground'].slice(0, 7).toLowerCase());
   }
   for (const theme of themes.THEMES) {
     const code = swatches.asterCode(theme);

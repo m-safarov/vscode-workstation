@@ -18,6 +18,7 @@ function fakePanel(saved) {
   const element = tag => ({ tag, value: '', textContent: '', className: '', hidden: false, disabled: false, tabIndex: 0, children: [], options: [], dataset: {}, attributes: {}, listeners: {}, parent: null,
     style: { setProperty(key, value) { this[key] = value; } },
     setAttribute(key, value) { this.attributes[key] = String(value); },
+    matches(selector) { return selector === ':focus-visible' && this.focusVisible === true; },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     fire(type, extra = {}) { for (const handler of this.listeners[type] || []) handler({ currentTarget: this, target: this, preventDefault() {}, ...extra }); },
     click() { if (!this.disabled) this.fire('click'); }, focus() { context.document.activeElement = this; },
@@ -37,11 +38,12 @@ function fakePanel(saved) {
   // The page loads color.cjs first, like the real page: both share one global scope.
   vm.runInContext(fs.readFileSync(path.join(source, 'color.cjs'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(source, 'panel.js'), 'utf8'), context);
-  const grids = () => node('gallery').children.map(group => group.children[1]);
+  const groups = () => node('gallery').children.filter(item => item.className === 'group');
+  const grids = () => groups().map(group => group.children[1]);
   const cards = () => grids().flatMap(grid => grid.children).filter(item => !item.hidden);
   const card = value => cards().find(item => item.dataset.value === value);
   const colour = role => node('studio').style['--c-' + role];
-  return { node, handlers, posted, states, grids, cards, card, colour, context };
+  return { node, handlers, posted, states, groups, grids, cards, card, colour, context };
 }
 const starter = [['Dark Modern', 'dark'], ['Solarized Dark', 'dark'], ['Light Modern', 'light'], ['Solarized Light', 'light']];
 const gallery = () => swatches.arrange([...starter.map(([label, kind]) => ({ label, value: label, kind, builtin: true, featured: true })),
@@ -59,8 +61,8 @@ async function opened(saved, patch = {}) {
 }
 
 test('the gallery starts with the four default choices, then dark and light palettes by brightness', async () => {
-  const { node, grids } = await opened();
-  assert.deepEqual(node('gallery').children.map(group => group.children[0].children[0].textContent), swatches.SECTIONS.map(item => item.name));
+  const { groups, grids } = await opened();
+  assert.deepEqual(groups().map(group => group.children[0].children[0].textContent), swatches.SECTIONS.map(item => item.name));
   assert.deepEqual(grids()[0].children.map(item => item.dataset.value), starter.map(([label]) => label));
   const list = gallery();
   for (const [index, grid] of grids().entries()) {
@@ -71,19 +73,49 @@ test('the gallery starts with the four default choices, then dark and light pale
       const lightness = expected.map(option => option.lightness);
       assert.deepEqual(lightness, [...lightness].sort((a, b) => a - b), section.name + ' is ordered by editor lightness');
     }
-    assert.equal(node('gallery').children[index].children[0].children[1].textContent, String(expected.length), 'the heading counts its themes');
+    assert.equal(groups()[index].children[0].children[1].textContent, String(expected.length), 'the heading counts its themes');
   }
   assert.equal(grids().flat().length, 3);
 });
 
-test('a card is selected at the click, applies at once, and the state that follows patches the page without rebuilding it', async () => {
+test('every light and dark card previews on hover or keyboard focus without changing the selected draft', async () => {
+  const { card, colour, node, posted } = await opened();
+  card('Latte Mist').click();
+  for (const option of gallery()) {
+    const button = card(option.value);
+    button.fire('pointerenter', { pointerType: 'mouse' });
+    assert.equal(colour('background'), option.swatch.background, option.value);
+    assert.ok(node('themePreviewLabel').textContent.endsWith(option.label));
+    button.fire('pointerleave');
+    assert.equal(colour('background'), themes.find('Latte Mist').colors['editor.background']);
+    button.focusVisible = true;
+    button.fire('focus');
+    assert.equal(colour('background'), option.swatch.background, option.value);
+    button.fire('blur');
+  }
+  assert.match(node('themePreviewLabel').textContent, /Latte Mist/);
+  assert.equal(posted.filter(message => message.type === 'apply-theme').length, 0);
+  node('applyTheme').click();
+  assert.equal(posted.at(-1).value, 'Latte Mist');
+  node('previewWorkbench').click();
+  assert.equal(posted.at(-1).type, 'preview-workbench');
+});
+
+test('a card previews before saving, supports Cancel, and applying patches the page without rebuilding it', async () => {
   const { node, handlers, posted, cards, card, context } = await opened();
   const built = cards(), groups = node('gallery').children;
   assert.equal(card('One Dark Pro').className, 'card applied');
   card('Latte Mist').focus(); card('Latte Mist').click();
-  assert.deepEqual(posted.filter(message => message.type === 'apply-theme').map(message => message.value), ['Latte Mist'], 'one click applies, no Apply button');
-  assert.equal(card('Latte Mist').className, 'card applied pending', 'the clicked card is selected before the extension answers');
-  assert.equal(card('One Dark Pro').className, 'card');
+  assert.equal(posted.filter(message => message.type === 'apply-theme').length, 0, 'a card does not write settings');
+  assert.equal(card('Latte Mist').className, 'card selected');
+  assert.equal(card('One Dark Pro').className, 'card applied');
+  assert.match(node('themePreviewLabel').textContent, /Предпросмотр: Latte Mist/);
+  node('cancelTheme').click();
+  assert.equal(card('Latte Mist').className, 'card');
+  assert.equal(node('applyTheme').disabled, true);
+  card('Latte Mist').click(); node('applyTheme').click();
+  assert.deepEqual(posted.filter(message => message.type === 'apply-theme').map(message => message.value), ['Latte Mist']);
+  assert.equal(card('Latte Mist').className, 'card selected pending');
   context.window.scrollY = 640;
   await handlers.message({ data: { type: 'state', ...applied({ theme: 'Latte Mist' }) } });
   await handlers.message({ data: { type: 'result', action: 'apply-theme', value: 'Latte Mist', message: 'Тема применена.' } });
@@ -96,15 +128,15 @@ test('a card is selected at the click, applies at once, and the state that follo
   assert.equal(posted.filter(message => message.type === 'apply-theme').length, 1, 'the applied theme is not applied again');
 });
 
-test('quick clicks: the newest card stays selected while older themes are still being written', async () => {
-  const { handlers, posted, card } = await opened();
-  card('Latte Mist').click(); card('One Dark Carbon').click(); card('GitHub Dark').click();
+test('the newest explicit Apply stays selected while older themes are still being written', async () => {
+  const { node, handlers, posted, card } = await opened();
+  for (const label of ['Latte Mist', 'One Dark Carbon', 'GitHub Dark']) { card(label).click(); node('applyTheme').click(); }
   assert.deepEqual(posted.filter(message => message.type === 'apply-theme').map(message => message.value), ['Latte Mist', 'One Dark Carbon', 'GitHub Dark']);
-  assert.equal(card('GitHub Dark').className, 'card applied pending');
+  assert.equal(card('GitHub Dark').className, 'card selected pending');
   await handlers.message({ data: { type: 'state', ...applied({ theme: 'Latte Mist' }) } });
   await handlers.message({ data: { type: 'result', action: 'apply-theme', value: 'Latte Mist', message: 'Тема применена.' } });
-  assert.equal(card('GitHub Dark').className, 'card applied pending', 'an older result does not undo the newest selection');
-  assert.equal(card('Latte Mist').className, 'card');
+  assert.equal(card('GitHub Dark').className, 'card selected pending', 'an older result does not undo the newest selection');
+  assert.equal(card('Latte Mist').className, 'card applied');
   await handlers.message({ data: { type: 'result', action: 'apply-theme', value: 'GitHub Dark', error: 'Тема не применена: диск недоступен' } });
   assert.equal(card('Latte Mist').className, 'card applied', 'a failed theme returns the selection to the applied one');
 });
@@ -160,6 +192,10 @@ test('the code preview shows the selected theme and follows the sliders live wit
   card('Latte Mist').click();
   assert.equal(colour('background'), themes.find('Latte Mist').colors['editor.background'], 'a clicked card recolours the preview at once');
   assert.equal(colour('keyword'), themes.blocks(themes.find('Latte Mist'), {}, { brightness: 30, contrast: -20 }).semantic.rules.keyword);
+  assert.equal(node('applyTune').disabled, true, 'tuning a preview must not write to the previously applied theme');
+  node('applyTheme').click();
+  await handlers.message({ data: { type: 'state', ...applied({ theme: 'Latte Mist', size: 16 }) } });
+  await handlers.message({ data: { type: 'result', action: 'apply-theme', value: 'Latte Mist', message: 'ok' } });
   node('applyTune').click();
   assert.deepEqual(JSON.parse(JSON.stringify(posted.filter(message => message.type === 'apply-tune'))), [{ type: 'apply-tune', brightness: 30, contrast: -20 }]);
   assert.equal(node('applyTune').disabled, true, 'busy while applying');

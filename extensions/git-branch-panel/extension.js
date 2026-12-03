@@ -1,9 +1,11 @@
 'use strict';
 
 const vscode = require('vscode');
+const path = require('node:path');
 const { configureGit, findGitExecutable, runGit } = require('./src/git-runner');
 const { GitTerminal } = require('./src/git-terminal');
 const { GithubPanelProvider } = require('./src/panel-provider');
+const { findGhExecutable, githubConfigDirectory } = require('./src/github-cli');
 const { NpmScripts } = require('./src/npm-scripts');
 
 const PANEL_ID = 'workstationGithubPanel';
@@ -56,7 +58,20 @@ function watchRepositoryChanges(refresh) {
   return [watcher, watcher.onDidCreate(onChange), watcher.onDidChange(onChange), watcher.onDidDelete(onChange)];
 }
 
+function watchGithubAccount() {
+  if (!vscode.RelativePattern || !vscode.Uri?.file) return [];
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(vscode.Uri.file(githubConfigDirectory()), 'hosts.yml'));
+  const changed = () => provider?.onGitHubSessionsChanged();
+  return [watcher, watcher.onDidCreate(changed), watcher.onDidChange(changed), watcher.onDidDelete(changed)];
+}
+
 function activate(context) {
+  if (process.platform === 'win32' && context.environmentVariableCollection) {
+    const gh = findGhExecutable();
+    if (path.isAbsolute(gh)) context.environmentVariableCollection.prepend('PATH', path.dirname(gh) + path.delimiter);
+    else context.environmentVariableCollection.delete('PATH');
+  }
   const executable = findGitExecutable(vscode.workspace.getConfiguration('git').get('path'));
   const terminal = new GitTerminal(vscode, executable);
   configureGit({ executable, log, terminal: (args, cwd, timeout, authorEnv) => terminal.run(args, cwd, timeout, authorEnv) });
@@ -75,6 +90,7 @@ function activate(context) {
     vscode.commands.registerCommand('workstationGitPanel.lastRefreshTiming', () => provider?.lastRefreshTiming || null),
     ...diffRegistration,
     ...watchRepositoryChanges(refresh),
+    ...watchGithubAccount(),
     vscode.window.onDidChangeActiveTextEditor(() => {
       const currentRoot = provider?.workspaceRootOrNull() || null;
       if (currentRoot === lastWorkspaceRoot) return;

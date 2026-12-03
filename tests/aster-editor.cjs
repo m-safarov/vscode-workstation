@@ -12,7 +12,6 @@ async function run(){
   const persistedKeys=['workbench.colorTheme','asterAppearance.theme','editor.fontFamily','editor.fontSize','editor.fontWeight','asterAppearance.fontStyle','workbench.settings.applyToAllProfiles','editor.tokenColorCustomizations','editor.semanticTokenColorCustomizations'];
   const previous=process.env.ASTER_EXPECTED_SETTINGS_FILE?JSON.parse(fs.readFileSync(process.env.ASTER_EXPECTED_SETTINGS_FILE)):null;
   if(previous)for(const key of persistedKeys.filter(key=>process.env.ASTER_NAMED_PROFILE!=='1'||(previous['workbench.settings.applyToAllProfiles']||[]).includes(key)))assert.deepEqual(config.inspect(key)?.globalValue,previous[key],'Persisted user setting after restart/project change: '+key);
-  const editor=await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({language:'typescript',content:'// Aster coloured comment\nexport interface Workspace {\n  name: string;\n  ready: boolean;\n}\nconst message: string = "Aster Atelier";\nfunction render(count: number) {\n  return count + 42;\n}\n'}));
   const connection=await rendererConnection();
   const picker=await require('./aster-renderer.cjs').connect();
   const result={host:{name:vscode.env.appName,version:vscode.version,platform:process.platform},installed:{id:extension.id,version:extension.packageJSON.version,path:extension.extensionPath},themes:[]};
@@ -27,36 +26,68 @@ async function run(){
   // every quick-input step below waits generously before typing into it.
   if(process.env.ASTER_UPGRADE_VERIFIED==='1')result.realCliVersionCycle={from:'0.9.0',to:extension.packageJSON.version,fixture:'0.9.0 is an explicitly synthetic prior-version package of the same code, not a historical product release. Actual CLI registration is checked before installing the current VSIX.'};
   try{
-    if (!previous) {
-      await waitFor(async()=>await picker.evaluate("document.querySelectorAll('.quick-input-list .monaco-list-row .label-name').length===4"),'first run offers four native themes');
-      result.firstRunThemes=await picker.evaluate("Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row .label-name'),node=>node.textContent)");
-      assert.deepEqual(result.firstRunThemes,['Dark Modern','Solarized Dark','Light Modern','Solarized Light']);
-      await connection.pressKey('Escape','Escape',27,0);
+    if (previous) {
+      assert.ok(!vscode.window.tabGroups.all.flatMap(group=>group.tabs).some(tab=>tab.label==='Aster Atelier'),'restart does not open the studio unasked');
+      const statusClicked=await picker.evaluate("(()=>{const item=Array.from(document.querySelectorAll('.statusbar-item .statusbar-item-label')).find(node=>node.textContent.trim()==='Aster');if(!item)return false;item.click();return true})()");
+      assert.equal(statusClicked,true,'the Aster status item opens the studio');
     }
-    const beforeSafePicker=vscode.workspace.getConfiguration().get('workbench.colorTheme');
-    await vscode.commands.executeCommand('asterAppearance.open');
     const studio=await require('./aster-renderer.cjs').connect();
     try {
       let target;
       await waitFor(async()=>{target=await studio.locate();return target;},'safe appearance studio opens');
       const evaluate=expression=>studio.evaluate(expression,target.sessionId,target.contextId);
       await waitFor(async()=>await evaluate('document.querySelectorAll("#gallery .card").length>='+(palettes.length+2)),'studio themes loaded');
-      // Every theme is a card in its own colours, and one click applies it.
-      await waitFor(async()=>await evaluate('document.querySelectorAll("#gallery .card").length>='+(palettes.length+2)),'theme cards render');
+      const before=config.get('workbench.colorTheme');
+      if (!previous) {
+        result.firstRunThemes=await evaluate("Array.from(document.querySelectorAll('#gallery .group:first-child .card .label'),node=>node.textContent)");
+        assert.deepEqual(result.firstRunThemes,['Dark Modern','Solarized Dark','Light Modern','Solarized Light']);
+        assert.ok(await evaluate("document.querySelector('#themeDemo').getBoundingClientRect().bottom <= document.querySelector('#gallery .card').getBoundingClientRect().top"),'the first screen shows a shared preview before the theme gallery');
+        assert.equal(await evaluate("document.querySelectorAll('#themeDemo .sample-file').length"),3,'the preview shows the sample Explorer files');
+        const original=await evaluate("getComputedStyle(document.getElementById('tunePreview')).backgroundColor");
+        const sample=await evaluate("(()=>{const cards=Array.from(document.querySelectorAll('#gallery .group:first-child .card'));const card=cards.find(button=>getComputedStyle(button.querySelector('.sample')).backgroundColor!==getComputedStyle(document.getElementById('tunePreview')).backgroundColor);if(!card)return null;card.click();return {label:card.querySelector('.label').textContent,background:getComputedStyle(card.querySelector('.sample')).backgroundColor}})()");
+        assert.ok(sample,'a starter previews another background');
+        assert.equal(await evaluate("getComputedStyle(document.getElementById('tunePreview')).backgroundColor"),sample.background);
+        assert.equal(config.get('workbench.colorTheme'),before,'preview has not written the editor theme');
+        await studio.screenshot(path.join(path.dirname(process.env.WORKSTATION_EDITOR_RESULT),'aster-first-start.png'));
+        await evaluate("document.getElementById('cancelTheme').click()");
+        assert.equal(await evaluate("getComputedStyle(document.getElementById('tunePreview')).backgroundColor"),original,'Cancel restores the original preview');
+        assert.equal(config.get('workbench.colorTheme'),before,'Cancel leaves the editor theme untouched');
+        result.firstRunStudio={automatic:true,previewed:sample.label,cancelPreservedTheme:true};
+      }
       result.gallery=await evaluate("({groups:Array.from(document.querySelectorAll('#gallery .group:not([hidden]) h3 .title'),e=>e.textContent),cards:document.querySelectorAll('#gallery .card').length,backgrounds:Array.from(document.querySelectorAll('#gallery .card .sample'),e=>getComputedStyle(e).backgroundColor)})");
       assert.deepEqual(result.gallery.groups,require('../extensions/aster-appearance/swatches.cjs').SECTIONS.map(item=>item.name),'starter and palette sections in order');
       assert.ok(new Set(result.gallery.backgrounds).size>=palettes.length,'every card shows its own background');
-      // A click applies the theme at once; the page keeps its scroll position.
       await evaluate("document.querySelector('#gallery .group:not([hidden]) .card[data-value=\"Latte Mist\"]').scrollIntoView({block:'center'})");
       const scrolled=await evaluate('scrollY');
+      const livePreview=await evaluate(`(() => {
+        const demo = document.querySelector('#themeDemo').getBoundingClientRect();
+        const swatch = document.querySelector('#gallery .card[data-value="Latte Mist"]');
+        const preview = document.querySelector('#tunePreview');
+        const before = getComputedStyle(preview).backgroundColor;
+        const expected = getComputedStyle(swatch.querySelector('.sample')).backgroundColor;
+        swatch.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+        const hovered = getComputedStyle(preview).backgroundColor;
+        const label = document.querySelector('#themePreviewLabel').textContent;
+        swatch.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+        return { before, expected, hovered, label, after: getComputedStyle(preview).backgroundColor,
+          visible: demo.top >= 0 && demo.bottom <= innerHeight };
+      })()`);
+      assert.ok(scrolled>0&&livePreview.visible,'the preview is still visible beside the scrolled light themes');
+      assert.equal(livePreview.hovered,livePreview.expected,'hover renders the light theme on the shared preview');
+      assert.match(livePreview.label,/Latte Mist/);
+      assert.equal(livePreview.after,livePreview.before,'leaving the card restores the previous theme preview');
+      assert.equal(config.get('workbench.colorTheme'),before,'hover leaves the editor setting untouched');
+      result.lightThemeHoverPreview=livePreview;
       await evaluate("document.querySelector('#gallery .group:not([hidden]) .card[data-value=\"Latte Mist\"]').click()");
-      await waitFor(()=>vscode.workspace.getConfiguration().get('asterAppearance.theme')==='Latte Mist','A card click applies the theme');
+      assert.equal(config.get('workbench.colorTheme'),before,'selecting a card only updates its preview');
+      await evaluate("document.getElementById('applyTheme').click()");
+      await waitFor(()=>vscode.workspace.getConfiguration().get('asterAppearance.theme')==='Latte Mist','Apply saves the previewed theme');
       await waitFor(async()=>await evaluate("document.querySelector('#gallery .card.applied')?.dataset.value==='Latte Mist'"),'the applied card is marked');
       assert.equal(await evaluate('scrollY'),scrolled,'Applying a theme keeps the scroll position');
       result.themeClickKeepsScroll=true;
     } finally {studio.close();}
     await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-    void beforeSafePicker;
+    const editor=await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({language:'typescript',content:'// Aster coloured comment\nexport interface Workspace {\n  name: string;\n  ready: boolean;\n}\nconst message: string = "Aster Atelier";\nfunction render(count: number) {\n  return count + 42;\n}\n'}));
     progress('[aster-editor] studio flow ok');
     const background=theme=>'rgb('+[1,3,5].map(i=>parseInt(theme.colors['editor.background'].slice(i,i+2),16)).join(', ')+')';
     for(const item of palettes){
@@ -122,6 +153,7 @@ async function run(){
       let target;
       await waitFor(async()=>{target=await ui.locate();return target;},'actual installed Aster panel DOM',15000);
       const evaluate=expression=>ui.evaluate(expression,target.sessionId,target.contextId);
+      const applyThroughStudio=value=>evaluate(`document.querySelector(${JSON.stringify('#gallery .group:not([hidden]) .card[data-value='+JSON.stringify(value)+']')}).click();document.getElementById('applyTheme').click()`);
       // Apply is ignored while an earlier Apply is still being written.
       const settle=()=>waitFor(async()=>await evaluate("document.body.dataset.busy!=='1'"),'studio finished applying',15000);
       await waitFor(async()=>await evaluate('document.querySelectorAll("#gallery .card").length>='+(palettes.length+2)+' && document.getElementById("font").options.length>='+require('../extensions/aster-appearance/fonts.json').length),'panel state',15000);
@@ -132,7 +164,7 @@ async function run(){
       assert.deepEqual(nativeOptions.map(option => option.label), ['Dark Modern', 'Solarized Dark', 'Light Modern', 'Solarized Light']);
       for (const option of nativeOptions) assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify('#gallery .group:first-child .card[data-value='+JSON.stringify(option.value)+']:not([hidden])')}).length`), 1, option.value + ' has one starter card');
       for (const option of nativeOptions) {
-        await evaluate(`document.querySelector(${JSON.stringify('#gallery .group:not([hidden]) .card[data-value='+JSON.stringify(option.value)+']')}).click()`);
+        await applyThroughStudio(option.value);
         await waitFor(() => vscode.workspace.getConfiguration().get('workbench.colorTheme') === option.value && vscode.window.activeColorTheme.kind === (option.kind === 'light' ? vscode.ColorThemeKind.Light : vscode.ColorThemeKind.Dark), 'native theme actually renders ' + option.value);
         await settle();
       }
@@ -141,7 +173,7 @@ async function run(){
       assert.equal(extra.length, 2, 'The extra Dark+ and Light+ themes are available');
       assert.equal(await evaluate("!document.querySelector('#gallery .card[data-value=\"Quiet Light\"]')"), true);
       for (const {value,kind} of extra) {
-        await evaluate(`document.querySelector(${JSON.stringify('#gallery .group:not([hidden]) .card[data-value='+JSON.stringify(value)+']')}).click()`);
+        await applyThroughStudio(value);
         await waitFor(() => vscode.workspace.getConfiguration().get('workbench.colorTheme') === value && vscode.window.activeColorTheme.kind === (kind === 'light' ? vscode.ColorThemeKind.Light : vscode.ColorThemeKind.Dark), 'VS Code theme actually renders ' + value);
         await settle();
       }
@@ -191,7 +223,7 @@ async function run(){
       // The italic check runs on the IDE's own dark theme: a VS Code theme such
       // as Quiet Light styles some scopes itself, which outranks a global rule.
       const darkModern = nativeOptions[0].value;
-      await evaluate(`document.querySelector(${JSON.stringify('#gallery .group:not([hidden]) .card[data-value='+JSON.stringify(darkModern)+']')}).click()`);
+      await applyThroughStudio(darkModern);
       await waitFor(() => vscode.workspace.getConfiguration().get('workbench.colorTheme') === darkModern, 'Dark Modern is back for the italic check');
       await settle();
       // The weight and italic checks run on JetBrains Mono, which has 100 to 800.
@@ -249,7 +281,7 @@ async function run(){
       await vscode.commands.executeCommand('workbench.action.evenEditorWidths');
       result.panel.captureStates=[];
       for(const [kind,theme] of [['light','GitHub Light'],['dark','One Dark Pro']]) {
-        await evaluate(`document.querySelector(${JSON.stringify('#gallery .group:not([hidden]) .card[data-value='+JSON.stringify(theme)+']')}).click()`);
+        await applyThroughStudio(theme);
         await settle();
         await waitFor(()=>vscode.workspace.getConfiguration().get('asterAppearance.theme')===theme,'screenshot theme changes actual editor settings');
         await waitFor(async()=>await evaluate(`document.querySelector('#gallery .card.applied')?.dataset.value===${JSON.stringify(theme)}`),'screenshot selector reflects the actual applied theme');
@@ -262,6 +294,7 @@ async function run(){
       }
       result.panel.selectorChangesActualSettings=true;
     }finally{ui.close();}
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     await vscode.commands.executeCommand('extension.open','workstation.aster-appearance');
     const details=await require('./aster-renderer.cjs').connect();
     try{
@@ -367,7 +400,7 @@ async function launch(){
     // A frozen or crashed extension host explains itself only in its own log
     // under the user-data dir; stdout stops the moment the host stops.
     try{const logsRoot=path.join(user,'logs');for(const session of fs.readdirSync(logsRoot).sort().reverse().slice(0,2)){const windowDirs=fs.readdirSync(path.join(logsRoot,session)).filter(name=>name.startsWith('window'));for(const windowDir of windowDirs){const exthostLog=path.join(logsRoot,session,windowDir,'exthost','exthost.log');if(fs.existsSync(exthostLog))fs.copyFileSync(exthostLog,path.join(base,'exthost-'+session+'-'+windowDir+'.log'));}}}catch{}
-    const phaseArtifacts=['result.json','editor.log','progress.log','aster-light.png','aster-dark.png','aster-details.png'];
+    const phaseArtifacts=['result.json','editor.log','progress.log','aster-first-start.png','aster-light.png','aster-dark.png','aster-details.png'];
     try{for(const name of fs.readdirSync(base))if(/^exthost-.*\.log$/.test(name))phaseArtifacts.push(name);}catch{}
     if(process.env.ASTER_ARTIFACT_DIRECTORY){fs.mkdirSync(process.env.ASTER_ARTIFACT_DIRECTORY,{recursive:true});for(const name of phaseArtifacts)if(fs.existsSync(path.join(base,name)))fs.copyFileSync(path.join(base,name),path.join(process.env.ASTER_ARTIFACT_DIRECTORY,name));}
     if(phaseError)throw phaseError;

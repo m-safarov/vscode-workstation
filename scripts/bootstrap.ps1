@@ -908,12 +908,13 @@ function Parse-GitHubIdentityJson([string]$JsonText) {
         if ($login -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$' -or $id -notmatch '^[1-9][0-9]*$') {
             return $null
         }
-        $publicEmail = [string]$obj.email
-        if ($publicEmail -notmatch '^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$') { $publicEmail = "$id+$login@users.noreply.github.com" }
+        $name = (([string]$obj.name) -replace '[<>\r\n]', ' ').Trim()
+        if (-not $name) { $name = $login }
         return [pscustomobject]@{
             login = $login
             id = $id
-            email = $publicEmail
+            name = $name
+            email = "$id+$login@users.noreply.github.com"
         }
     } catch {
         return $null
@@ -925,6 +926,11 @@ function Save-GitHubAccount([pscustomobject]$Identity) {
     $dir = Join-Path $env:USERPROFILE '.vscode-workstation\config\workstation-setup'
     [IO.Directory]::CreateDirectory($dir) | Out-Null
     $file = Join-Path $dir 'github-account.json'
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        try { $current = [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { $current = $null }
+        if ($current.schema -eq 1 -and $current.source -eq 'gh-oauth' -and $current.login -ceq $Identity.login -and
+            $current.id -ceq $Identity.id -and $current.email -ceq $Identity.email) { return }
+    }
     $payload = [ordered]@{
         schema = 1
         login = [string]$Identity.login
@@ -933,7 +939,12 @@ function Save-GitHubAccount([pscustomobject]$Identity) {
         source = 'gh-oauth'
         connectedAt = [DateTime]::UtcNow.ToString('o')
     }
-    [IO.File]::WriteAllText($file, ($payload | ConvertTo-Json), $utf8)
+    $temporary = Join-Path $dir ('.github-account-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($temporary, ($payload | ConvertTo-Json), $utf8)
+        if ([IO.File]::Exists($file)) { [IO.File]::Replace($temporary, $file, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $file) }
+    } finally { [IO.File]::Delete($temporary) }
 }
 
 function Connect-GitHubOnce {
@@ -944,9 +955,9 @@ function Connect-GitHubOnce {
         if (-not $gh) { throw 'GitHub CLI is unavailable after installation.' }
     }
     # Temporary CI or shell tokens can override the account that GitHub CLI actually saved.
-    $savedEnvironment = @{ GH_TOKEN = $env:GH_TOKEN; GITHUB_TOKEN = $env:GITHUB_TOKEN; GH_PROMPT_DISABLED = $env:GH_PROMPT_DISABLED; Path = $env:Path }
+    $savedEnvironment = @{ GH_TOKEN = $env:GH_TOKEN; GITHUB_TOKEN = $env:GITHUB_TOKEN; GH_DEBUG = $env:GH_DEBUG; GH_PROMPT_DISABLED = $env:GH_PROMPT_DISABLED; Path = $env:Path }
     try {
-        Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN, Env:GH_DEBUG -ErrorAction SilentlyContinue
         $env:GH_PROMPT_DISABLED = '1'
         $env:Path = (Split-Path $script:git -Parent) + ';' + $env:Path
         $userArgs = @('api', '--hostname', 'github.com', 'user')
@@ -967,7 +978,7 @@ function Connect-GitHubOnce {
         }
         $helper = Invoke-Native $gh @('auth', 'setup-git', '--hostname', 'github.com')
         if ($helper.Code -ne 0) { throw "GitHub CLI could not set the HTTPS credential helper (exit $($helper.Code))." }
-        Write-Ok "GitHub connected: $($identity.login)"
+        Write-Ok "GitHub connected: $($identity.name) (@$($identity.login)). Git Branch Panel uses this saved GitHub CLI login."
         return $identity
     } finally {
         foreach ($key in $savedEnvironment.Keys) {

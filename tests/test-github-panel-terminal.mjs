@@ -143,6 +143,27 @@ function openPanel(t, repo, window, extra = {}) {
 const errors = h => h.messages.filter(message => message.type === 'notice' && message.level === 'error');
 const lastState = h => h.messages.filter(message => message.type === 'state').at(-1).state;
 
+test('GitHub auth waits for Git Bash and avoids sending commands into a busy or unsupported shell', async t => {
+  const window = fakeWindow();
+  const vscode = {
+    env: { shell: BASH }, window, ThemeIcon: class {},
+    workspace: { getConfiguration: () => ({ get: () => ({ 'Git Bash': { path: BASH } }) }) },
+  };
+  const terminal = new GitTerminal(vscode, 'git');
+  t.after(() => terminal.dispose());
+  const sent = terminal.openAndSend('gh auth switch', os.tmpdir());
+  assert.deepEqual(window.terminals[0].sent, [], 'commands wait until Git Bash has connected');
+  assert.equal(await sent, true);
+  assert.deepEqual(window.terminals[0].sent, [['gh auth switch', true]]);
+  terminal.running = {};
+  assert.equal(await terminal.openAndSend('gh auth login', os.tmpdir()), false);
+  assert.equal(window.terminals[0].sent.length, 1);
+  terminal.running = null;
+  terminal.shell = () => null;
+  assert.equal(await terminal.openAndSend('gh auth login', os.tmpdir()), false);
+  assert.equal(window.terminals[0].sent.length, 1);
+});
+
 function connectedRepository(f) {
   git(f.repo, 'init', '-b', 'main');
   git(f.repo, 'remote', 'add', 'origin', GITHUB_URL);

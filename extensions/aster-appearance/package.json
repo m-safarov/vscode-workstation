@@ -2,7 +2,7 @@
   "name": "aster-appearance",
   "displayName": "Aster Atelier",
   "publisher": "workstation",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "%description%",
   "license": "MIT",
   "engines": {

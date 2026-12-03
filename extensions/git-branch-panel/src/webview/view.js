@@ -492,6 +492,22 @@ function updateRepoProblem(current) {
   byId('startRow').hidden = current.isRepo || !current.cwd;
 }
 
+function showAccount({ account, unavailable }) {
+  byId('accountCard').hidden = false;
+  const avatar = byId('accountAvatar');
+  const avatarUrl = account?.avatarUrl;
+  if (avatarUrl) avatar.src = avatarUrl;
+  else avatar.removeAttribute('src');
+  avatar.hidden = !avatarUrl;
+  byId('accountName').textContent = account?.name || (unavailable ? UI.accountUnavailable : UI.accountSignedOut);
+  const handle = byId('accountHandle');
+  handle.textContent = account ? '@' + account.login + ' · GitHub CLI' : '';
+  handle.hidden = !account;
+  byId('signInAccountButton').hidden = Boolean(account) || unavailable;
+  byId('switchAccountButton').hidden = !account;
+  byId('retryAccountButton').hidden = !unavailable;
+}
+
 // Whose name the next commit carries: shown ONCE inside the unified repo card
 // with a verified shield icon (or warning icon if not a GitHub address).
 function showAuthor(author) {
@@ -721,6 +737,7 @@ window.addEventListener('message', event => {
   if (message && message.type === 'state') applyState(message.state);
   if (message && message.type === 'notice') showNotice(message);
   if (message && message.type === 'author') showAuthor(message.author);
+  if (message && message.type === 'account') showAccount(message);
   if (message && message.type === 'commitSuggestion') handleCommitSuggestionResponse(message);
   if (message && message.type === 'prResult') showPrResult(message.pr);
 });

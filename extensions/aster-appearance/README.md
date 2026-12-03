@@ -1,6 +1,6 @@
 # Aster Atelier for VS Code
 
-`Ctrl+Shift+P` → **Aster Atelier: Темы и шрифты** в VS Code. Быстрый выбор доступен через **Aster Atelier: Выбрать тему**. Все темы также есть в обычном списке `Ctrl+K Ctrl+T`.
+Студия открывается при первом запуске после установки Workstation. Чтобы вернуться к ней, нажмите **Aster** в строке состояния или вызовите **Aster Atelier: Темы и шрифты** через `Ctrl+Shift+P`. Выберите карточку, сравните цвета кода и панели, затем нажмите **Применить тему**. Быстрый список доступен через **Aster Atelier: Выбрать тему** и применяет выбор сразу. Все темы также есть в списке `Ctrl+K Ctrl+T`.
 
 - **English** · Press `Ctrl+Shift+P` and choose **Aster Atelier: Themes and Fonts**.
 - **Тоҷикӣ** · `Ctrl+Shift+P`-ро пахш кунед ва **Aster Atelier: Темы и шрифты**-ро кушоед.

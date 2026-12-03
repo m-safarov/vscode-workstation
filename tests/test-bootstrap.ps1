@@ -203,7 +203,7 @@ try {
     }
 
     $githubFunctions = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
-        @('Connect-GitHubOnce', 'Parse-GitHubIdentityJson') -contains $_.Name })
+        @('Connect-GitHubOnce', 'Parse-GitHubIdentityJson', 'Save-GitHubAccount') -contains $_.Name })
     foreach ($hasLogin in $true, $false) {
         $probe = @{ Saved = $hasLogin; Calls = New-Object Collections.Generic.List[string] }
         $account = & {
@@ -213,32 +213,50 @@ try {
             function Write-Line {}
             function Write-Ok {}
             function Invoke-FixtureGitHub {
-                if ($env:GH_TOKEN -or $env:GITHUB_TOKEN) { throw 'Temporary tokens must not override the saved GitHub login.' }
+                if ($env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:GH_DEBUG) { throw 'Temporary tokens and tracing must not affect the saved GitHub login.' }
                 $probe.Calls.Add(($args -join ' '))
                 $probe.Saved = $true
                 $global:LASTEXITCODE = 0
             }
             function Invoke-NativeStdout($File, $Arguments) {
-                if ($env:GH_TOKEN -or $env:GITHUB_TOKEN) { throw 'Temporary tokens must not override the saved GitHub login.' }
+                if ($env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:GH_DEBUG) { throw 'Temporary tokens and tracing must not affect the saved GitHub login.' }
                 $probe.Calls.Add(($Arguments -join ' '))
-                @{ Text = $(if ($probe.Saved) { '{"id":42,"login":"fixture-user","email":"public@example.invalid"}' }) }
+                @{ Text = $(if ($probe.Saved) { '{"id":42,"login":"fixture-user","name":"Fixture User","email":"public@example.invalid"}' }) }
             }
             function Invoke-Native($File, $Arguments) {
                 $probe.Calls.Add(($Arguments -join ' '))
                 @{ Code = $(if ($Arguments[1] -eq 'status' -and -not $probe.Saved) { 1 } else { 0 }) }
             }
             $previousToken = $env:GH_TOKEN
+            $previousDebug = $env:GH_DEBUG
             try {
                 $env:GH_TOKEN = 'temporary-fixture-token'
+                $env:GH_DEBUG = 'api'
                 $connected = Connect-GitHubOnce
-                if ($env:GH_TOKEN -ne 'temporary-fixture-token') { throw 'The setup must restore the environment after GitHub sign-in.' }
+                if ($env:GH_TOKEN -ne 'temporary-fixture-token' -or $env:GH_DEBUG -ne 'api') { throw 'The setup must restore the environment after GitHub sign-in.' }
                 $connected
-            } finally { $env:GH_TOKEN = $previousToken }
+            } finally { $env:GH_TOKEN = $previousToken; $env:GH_DEBUG = $previousDebug }
         }
         $expectedLoginCalls = if ($hasLogin) { 0 } else { 1 }
-        Assert-True ($account.login -eq 'fixture-user' -and $account.email -eq 'public@example.invalid') 'Bootstrap must use the identity returned by the saved GitHub account'
+        Assert-True ($account.login -eq 'fixture-user' -and $account.name -eq 'Fixture User' -and $account.email -eq '42+fixture-user@users.noreply.github.com') 'Bootstrap must use the saved profile and the same GitHub noreply address as Git Branch Panel'
         Assert-True (@($probe.Calls | Where-Object { $_ -match '^auth login .*--web .*--scopes repo,workflow,' }).Count -eq $expectedLoginCalls) 'Bootstrap should use one official sign-in for a new account and reuse a saved account'
         Assert-True ($probe.Calls[$probe.Calls.Count - 1] -eq 'auth setup-git --hostname github.com') 'Bootstrap must connect the saved GitHub account to Git HTTPS'
+    }
+    & {
+        foreach ($function in $githubFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }
+        $savedUserProfile = $env:USERPROFILE
+        try {
+            $env:USERPROFILE = Join-Path $testRoot 'GitHub profile'
+            $accountFile = Join-Path $env:USERPROFILE '.vscode-workstation\config\workstation-setup\github-account.json'
+            $account = Parse-GitHubIdentityJson '{"id":42,"login":"fixture-user","name":"Fixture User"}'
+            Save-GitHubAccount $account
+            $first = [IO.File]::ReadAllText($accountFile)
+            Save-GitHubAccount $account
+            Assert-True ([IO.File]::ReadAllText($accountFile) -ceq $first) 'Reusing the saved GitHub CLI account must leave its record stable'
+            Save-GitHubAccount (Parse-GitHubIdentityJson '{"id":23,"login":"other-user"}')
+            $replacement = [IO.File]::ReadAllText($accountFile) | ConvertFrom-Json
+            Assert-True ($replacement.login -eq 'other-user' -and $replacement.email -eq '23+other-user@users.noreply.github.com') 'A changed account must replace the metadata safely'
+        } finally { $env:USERPROFILE = $savedUserProfile }
     }
     $bootstrapFunction = $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Invoke-Bootstrap' }
     Assert-True ($bootstrapFunction.Extent.Text.IndexOf('Connect-GitHubOnce') -lt $bootstrapFunction.Extent.Text.IndexOf('Sync-Source')) 'GitHub sign-in must run before downloading the workstation source'

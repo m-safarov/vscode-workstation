@@ -7,7 +7,7 @@ const { GitError, runGit } = require('./git-runner');
 const { collectState, parseGitHubRemote, readRepoMetaFast, readRemotes, usesGitHubIdentity } = require('./git-state');
 const { PanelError, explainError } = require('./git-errors');
 const { RepositoryIdentities, writeLocalIdentity, hasGitIdentity, readGitIdentity, isGitHubEmail } = require('./identity');
-const { GitHubCliSession, findGhExecutable } = require('./github-cli');
+const { GitHubCliSession, cliShellArgs } = require('./github-cli');
 const { commandLine } = require('./shell');
 const { renderHtml } = require('./webview-html');
 const { setLanguage, tr } = require('./text');
@@ -48,25 +48,23 @@ function notGitHubDetails({ name, email }) {
     `git has: ${name} <${email}>, not a GitHub address. GitHub shows such a commit as a grey name without a profile unless this email is added to your GitHub account. After you sign in, the panel sets your GitHub account address.`);
 }
 
-function openGithubTerminal(panel, args, followUp = []) {
-  const gh = findGhExecutable().replace(/\\/g, '/');
-  const run = ['env', '-u', 'GH_TOKEN', '-u', 'GITHUB_TOKEN', '-u', 'GH_DEBUG', gh];
-  const login = commandLine([...run, ...args]);
-  const command = followUp.length ? login + ' && ' + commandLine([...run, ...followUp]) : login;
-  if (!panel.openTerminalCommand?.(command, panel.workspaceRootOrNull() || undefined)) {
-    throw new PanelError(tr('Выполни команду в терминале GitHub.', 'Run this command in the GitHub terminal.'), { details: command });
+async function openGithubTerminal(panel, args, followUp = []) {
+  const login = commandLine(cliShellArgs(...args));
+  const command = followUp.length ? login + ' && ' + commandLine(cliShellArgs(...followUp)) : login;
+  if (!await panel.openTerminalCommand?.(command, panel.workspaceRootOrNull() || undefined)) {
+    throw new PanelError(tr('Выполни команду в свободном терминале.', 'Run this command in an idle terminal.'),
+      { details: commandLine(['gh', ...args]) });
   }
-  panel.onGitHubSessionsChanged();
 }
 
 async function signIn(panel) {
-  openGithubTerminal(panel, ['auth', 'login', '-h', 'github.com', '-p', 'https', '-w', '--clipboard', '-s', 'repo,workflow,read:user,user:email'],
+  await openGithubTerminal(panel, ['auth', 'login', '-h', 'github.com', '-p', 'https', '-w', '--clipboard', '-s', 'repo,workflow,read:user,user:email'],
     ['auth', 'setup-git', '-h', 'github.com']);
   panel.notice('info', tr('Подтверди вход в браузере и вернись в VS Code.', 'Confirm GitHub sign-in in the browser and return to VS Code.'));
 }
 
 async function switchAccount(panel) {
-  openGithubTerminal(panel, ['auth', 'switch', '-h', 'github.com']);
+  await openGithubTerminal(panel, ['auth', 'switch', '-h', 'github.com']);
   panel.notice('info', tr('Выбери сохранённый аккаунт в терминале GitHub.', 'Choose a saved account in the GitHub terminal.'));
 }
 
@@ -103,6 +101,7 @@ class GithubPanelProvider {
     this.identityWarned = new Set();
     this.gitAuthor = null;
     this.postedAuthor = null;
+    this.postedAccount = null;
     this.view = null;
     this.viewDisposables = [];
     this.busy = false;
@@ -160,6 +159,7 @@ class GithubPanelProvider {
     this.disposeView();
     this.view = view;
     this.postedAuthor = null;
+    this.postedAccount = null;
     view.webview.options = { enableScripts: true };
     view.webview.html = renderHtml();
     this.viewDisposables = [
@@ -250,9 +250,13 @@ class GithubPanelProvider {
     }
     if (command === 'ready') {
       this.postedAuthor = null;
+      this.postedAccount = null;
       return this.sendState();
     }
-    if (command === 'refresh') return this.sendState();
+    if (command === 'refresh') {
+      if (!message.background) this.identities.forgetSession();
+      return this.sendState();
+    }
     const action = Object.hasOwn(ACTIONS, command) ? ACTIONS[command] : null;
     // The webview locks its buttons when it sends a command; fresh state unlocks
     // them. A running action sends that state itself when it ends.
@@ -295,6 +299,7 @@ class GithubPanelProvider {
   async syncFromGitHub() {
     if (!this.view) return;
     if (this.busy) return;
+    this.identities.forgetSession();
     const cwd = this.workspaceRootOrNull();
     if (!cwd) return this.sendState();
     const prev = this.lastState;
@@ -365,8 +370,11 @@ class GithubPanelProvider {
       this.lastState = state;
       this.lastStateAt = Date.now();
       this.post({ type: 'state', state });
-      const identity = await this.syncIdentity(state);
+      const [identity, account] = await Promise.all([this.syncIdentity(state), this.identities.currentAccount().catch(error => {
+        this.log('GitHub CLI: ' + error.message);
+      })]);
       if (gen !== this.stateGeneration || cwd !== this.workspaceRootOrNull()) return;
+      this.postAccount(account);
       await this.postAuthor(state, identity);
     } catch (error) {
       if (gen === this.stateGeneration) this.showError(error);
@@ -417,13 +425,22 @@ class GithubPanelProvider {
     });
   }
 
+  postAccount(identity) {
+    const account = identity ? { login: identity.login, name: identity.name, avatarUrl: identity.avatarUrl } : null;
+    const message = { type: 'account', account, unavailable: identity === undefined };
+    const key = JSON.stringify(message);
+    if (key === this.postedAccount) return;
+    this.postedAccount = key;
+    this.post(message);
+  }
+
   // Shows whose name the next commit carries. Sent only when it changed.
   async postAuthor(state, identity) {
     let author = null;
     let email = '';
     if (state.isRepo && !state.error) {
       if (identity) {
-        author = { name: identity.login, source: identity.source };
+        author = { name: identity.name, source: identity.source };
         email = identity.email || '';
       } else {
         if (this.gitAuthor?.root !== state.root) this.gitAuthor = { root: state.root, ...await readGitIdentity(state.cwd) };
@@ -517,6 +534,7 @@ class GithubPanelProvider {
     this.identityWarned.clear();
     this.gitAuthor = null;
     this.lastState = null;
+    this.stateGeneration++;
     this.syncWorkspaceIdentity().catch(error => this.log('Identity: ' + error.message));
     this.refresh();
   }

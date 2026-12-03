@@ -107,22 +107,29 @@ class GitTerminal {
   }
 
   // Opens the visible GitHub terminal and runs an arbitrary shell command (e.g. `gh auth login`).
-  openAndSend(line, cwd) {
+  async openAndSend(line, cwd) {
     const { window, ThemeIcon } = this.vscode;
+    const shell = this.shell();
+    if (!shell) return false;
     if (!this.terminal) {
       const reused = this.findExistingTerminal(window);
       if (reused) {
         this.terminal = reused;
         this.lastCwd = null;
       } else if (window.createTerminal) {
-        const shell = this.shell() || {};
         this.terminal = window.createTerminal({ name: NAME, cwd, iconPath: new ThemeIcon('github'), ...shell });
         this.lastCwd = cwd || null;
       }
     }
-    if (!this.terminal) return false;
-    this.terminal.show(false);
-    this.terminal.sendText(line, true);
+    const terminal = this.terminal;
+    if (!terminal || this.running) return false;
+    terminal.show(false);
+    if (!terminal.shellIntegration) {
+      const detected = await waitForShellIntegration(window, terminal, GIT_SHELL_INTEGRATION_WAIT_MS);
+      if (detected && process.platform === 'win32') await delay(FRESH_TERMINAL_SETTLE_MS);
+    }
+    if (terminal !== this.terminal || this.running) return false;
+    terminal.sendText(line, true);
     return true;
   }
 

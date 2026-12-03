@@ -33,7 +33,10 @@ function identityFromSession(session) {
   const id = String(session?.account?.id || '');
   if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(login) || !/^\d+$/.test(id)) return null;
   const name = String(session?.account?.name || '').replace(/[<>\r\n]/g, ' ').trim() || login;
-  return { login, id, name, email: noreplyEmail(id, login) };
+  const avatar = session.account.avatarUrl;
+  const trustedAvatar = typeof avatar === 'string' && /^https:\/\/avatars\.githubusercontent\.com\/u\/\d+(?:\?v=\d+)?$/.test(avatar) &&
+    new URL(avatar).pathname === `/u/${id}`;
+  return { login, id, name, email: noreplyEmail(id, login), ...(trustedAvatar ? { avatarUrl: avatar } : {}) };
 }
 
 function gitAuthorEnv(identity) {

@@ -802,10 +802,9 @@ test('v3.17.0 upgrades: Git Panel toolbar syncFromGitHub, fast fallback, smart b
   const messages = [];
   const provider = new GithubPanelProvider({
     env: { language: 'ru' },
-    authentication: { getSession: async () => undefined },
     window: { showWarningMessage: async () => undefined },
     workspace: { workspaceFolders: [{ uri: { fsPath: repo } }], textDocuments: [] },
-  }, { globalState: { get: (_k, d) => d, update: async () => {} } }, () => {});
+  }, { globalState: { get: (_k, d) => d, update: async () => {} } }, () => {}, { authentication: { async getSession() { return null; } } });
   provider.resolveWebviewView({ webview: { postMessage: m => messages.push(m), onDidReceiveMessage: () => ({ dispose() {} }) } });
   await provider.syncFromGitHub();
   const finalState = messages.filter(m => m.type === 'state').at(-1)?.state;
@@ -836,10 +835,9 @@ test('Long-term IDE reliability fixes: stale/corrupt lock recovery, capped globa
   let stateMessages = 0;
   const unfocusedProvider = new GithubPanelProvider({
     env: { language: 'ru' },
-    authentication: { getSession: async () => undefined },
     window: { state: { focused: false }, showWarningMessage: async () => undefined },
     workspace: { workspaceFolders: [{ uri: { fsPath: repo } }], textDocuments: [] },
-  }, { globalState: { get: (_k, d) => d, update: async () => {} } }, () => {});
+  }, { globalState: { get: (_k, d) => d, update: async () => {} } }, () => {}, { authentication: { async getSession() { return null; } } });
   unfocusedProvider.resolveWebviewView({ webview: { postMessage: m => { if (m.type === 'state') stateMessages++; }, onDidReceiveMessage: () => ({ dispose() {} }) } });
   await unfocusedProvider.handleMessage({ command: 'refresh', background: true });
   assert.equal(stateMessages, 0, 'background poll must not spawn git while IDE window is unfocused');
@@ -939,7 +937,7 @@ test('v3.18.0 full-pack fixes: Switch GitHub Account, Commit stacks locally with
   const calm = require('../extensions/calm-typescript/extension.cjs');
   const proxyCore = await import('../services/commit-ai-proxy/proxy-core.mjs');
 
-  // 1. Switch GitHub Account button exists at bottom with SVG icon (no ext-footer, no emoji)
+  // 1. Switch GitHub Account button exists on the account card (no ext-footer, no emoji)
   const html = renderHtml();
   assert.doesNotMatch(html, /ext-footer|🔒/);
   assert.match(html, /id="switchAccountButton"[^>]*data-command="switchAccount"/);
@@ -1000,10 +998,9 @@ test('v3.18.0 full-pack fixes: Switch GitHub Account, Commit stacks locally with
   const unbornMsgs = [];
   const unbornProvider = new GithubPanelProvider({
     env: { language: 'ru' },
-    authentication: { getSession: async () => undefined },
     window: { showWarningMessage: async () => undefined },
     workspace: { workspaceFolders: [{ uri: { fsPath: unbornDir } }], textDocuments: [] },
-  }, { globalState: { get: (_k, d) => d, update: async () => {} } }, () => {});
+  }, { globalState: { get: (_k, d) => d, update: async () => {} } }, () => {}, { authentication: { async getSession() { return null; } } });
   unbornProvider.resolveWebviewView({ webview: { postMessage: m => unbornMsgs.push(m), onDidReceiveMessage: () => ({ dispose() {} }) } });
   await unbornProvider.handleMessage({ command: 'commit', message: 'init partial', files: ['keep.txt'] });
   assert.deepEqual(unbornMsgs.filter(m => m.type === 'notice' && m.level === 'error'), []);

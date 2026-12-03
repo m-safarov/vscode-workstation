@@ -334,6 +334,7 @@ test('Commit suggestion derives from actual diff, redacts secrets, uses optional
     append(...cs) { cs.forEach(c => this.appendChild(c)); }
     addEventListener(n, fn) { this.listeners[n] = fn; }
     setAttribute(n, v) { this[n] = String(v); }
+    removeAttribute(n) { delete this[n]; }
     querySelector() { return new El('span'); }
     querySelectorAll(sel) { return this.children.flatMap(c => [c, ...c.querySelectorAll(sel)]).filter(c => c.tag === sel); }
   }
@@ -410,6 +411,16 @@ test('Commit suggestion derives from actual diff, redacts secrets, uses optional
   assert.doesNotMatch(html, /ext-footer|Antigravity Workstation|m-safarov|Расширение:|Extension:/);
   assert.match(html, /id="repoCard"[\s\S]*id="repoSummary"[\s\S]*id="authorIcon"[\s\S]*id="authorLine"/);
   assert.match(html, /id="noticeIcon"/);
+  const avatarUrl = 'https://avatars.githubusercontent.com/u/4242?v=4';
+  messageHandler({ data: { type: 'account', unavailable: false, account: { login: 'monalisa', name: 'Mona Lisa', avatarUrl } } });
+  assert.equal(doc.getElementById('accountName').textContent, 'Mona Lisa');
+  assert.equal(doc.getElementById('accountHandle').textContent, '@monalisa · GitHub CLI');
+  assert.equal(doc.getElementById('accountAvatar').src, avatarUrl);
+  assert.equal(doc.getElementById('switchAccountButton').hidden, false);
+  messageHandler({ data: { type: 'account', account: null, unavailable: false } });
+  assert.equal(doc.getElementById('accountAvatar').src, undefined);
+  assert.equal(doc.getElementById('accountAvatar').hidden, true);
+  assert.equal(doc.getElementById('signInAccountButton').hidden, false);
 
   // Multi-remote pullSource includes secondary remotes (upstream/release) and sends explicit sourceRemote + sourceBranch
   messageHandler({

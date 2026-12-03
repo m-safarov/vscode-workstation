@@ -23,8 +23,13 @@ function clean(swatch, kind) {
 
 function asterSwatch(theme) {
   const roles = theme.roles || {};
-  return clean({ background: theme.colors?.['editor.background'], foreground: theme.colors?.['editor.foreground'],
-    keyword: roles.keyword, function: roles.functionCall, string: roles.string, type: roles.type, comment: roles.comment }, theme.type);
+  return { ...clean({ background: theme.colors?.['editor.background'], foreground: theme.colors?.['editor.foreground'],
+    keyword: roles.keyword, function: roles.functionCall, string: roles.string, type: roles.type, comment: roles.comment }, theme.type), ...chrome(theme.colors) };
+}
+
+function chrome(colors = {}) {
+  const roles = { sidebar: 'sideBar.background', sidebarText: 'sideBar.foreground', tabs: 'editorGroupHeader.tabsBackground', border: 'panel.border' };
+  return Object.fromEntries(Object.entries(roles).map(([role, key]) => [role, hex(colors[key])]).filter(([, color]) => color));
 }
 // The code roles the studio's previews colour. An Aster palette gives its own
 // role colours (the page retunes them live); an IDE theme its card colours.
@@ -145,7 +150,7 @@ function builtinSwatch(option, extensions = []) {
     if (swatch[key] !== swatch.foreground && contrast(swatch[key], swatch.background) < 4.6) swatch[key] = readable(swatch[key], swatch.background);
   }
   swatch.comment = builtinComment(theme, option.kind, swatch.background);
-  return swatch;
+  return { ...swatch, ...chrome(theme.colors) };
 }
 
 module.exports = { SECTIONS, KEYS, CODE_ROLES, READABLE_RULE, hex, card, arrange, asterSwatch, asterCode, builtinTheme, builtinSwatch, readableRules, parseJsonc, readTheme };

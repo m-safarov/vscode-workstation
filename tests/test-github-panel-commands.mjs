@@ -14,7 +14,7 @@ const { GithubPanelProvider, ACTIONS } = require(path.join(panelRoot, 'src/panel
 const { renderHtml } = require(path.join(panelRoot, 'src/webview-html.js'));
 const { configureGit } = require(path.join(panelRoot, 'src/git-runner.js'));
 const identity = require(path.join(panelRoot, 'src/identity.js'));
-const { readCliToken } = require(path.join(panelRoot, 'src/github-cli.js'));
+const { GitHubCliSession, readCliToken } = require(path.join(panelRoot, 'src/github-cli.js'));
 
 const ACCOUNT = { id: '583231', label: 'octocat' };
 const NOREPLY = '583231+octocat@users.noreply.github.com';
@@ -240,6 +240,55 @@ test('Signing in from the panel opens the shared GitHub CLI login and then allow
   assert.match(commands[0], /auth login -h github\.com .*&& .*auth setup-git -h github\.com/);
   await provider.handleMessage({ command: 'commit', message: 'Signed', files: ['app.ts'] });
   assert.ok(gitCommands(calls).includes('config --local user.email ' + NOREPLY));
+});
+
+test('An empty Git Panel shows the verified CLI profile and adopts a later login, switch and sign-out', async t => {
+  const messages = [];
+  let active = '';
+  const users = {
+    first: { id: 583231, login: 'octocat', name: 'The Octocat', avatar_url: 'https://avatars.githubusercontent.com/u/583231?v=4' },
+    second: { id: 4242, login: 'monalisa', name: 'Mona Lisa', avatar_url: 'https://avatars.githubusercontent.com/u/583231?v=4' },
+  };
+  const authentication = new GitHubCliSession({
+    readToken: async () => active,
+    request: async (_method, _endpoint, { token }) => ({ status: 200, data: users[token] }),
+  });
+  const provider = new GithubPanelProvider({ env: { language: 'en' }, window: {}, workspace: {} }, { globalState: memento() }, undefined, { authentication });
+  t.after(() => provider.dispose());
+  provider.resolveWebviewView({ webview: { postMessage: message => messages.push(message), onDidReceiveMessage: () => ({ dispose() {} }) } });
+  const current = () => messages.filter(message => message.type === 'account').at(-1);
+  await provider.handleMessage({ command: 'ready' });
+  assert.deepEqual(current(), { type: 'account', account: null, unavailable: false });
+  active = 'first';
+  provider.onGitHubSessionsChanged();
+  await provider.sendState();
+  assert.deepEqual(current().account, { login: 'octocat', name: 'The Octocat', avatarUrl: users.first.avatar_url });
+  active = 'second';
+  provider.onGitHubSessionsChanged();
+  await provider.sendState();
+  assert.deepEqual(current().account, { login: 'monalisa', name: 'Mona Lisa', avatarUrl: undefined });
+  active = '';
+  provider.onGitHubSessionsChanged();
+  await provider.sendState();
+  assert.equal(current().account, null);
+});
+
+test('Changing the CLI login during a lookup invalidates the cached identity', async () => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  let active = 'first', reads = 0;
+  const session = new GitHubCliSession({
+    readToken: () => ++reads === 1 ? wait : active,
+    request: async (_method, _endpoint, { token }) => ({ status: 200, data: { login: token, id: 42 } }),
+  });
+  const old = session.getSession();
+  active = 'second';
+  session.invalidate();
+  const latest = session.getSession();
+  release('first');
+  await old;
+  assert.equal((await latest).account.label, 'second');
+  assert.equal(reads, 2);
 });
 
 test('Panel reads the CLI credential for github.com without inherited token or debug overrides', async t => {

@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { createServer } = require('node:net');
 const repo = path.resolve(__dirname, '../..');
 const { getEnvironmentPaths } = require('../../lib/paths');
 function digest(file) { return fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null; }
@@ -55,6 +56,8 @@ async function main() {
     'completion.ts': 'const localVariable = 1;\nloca\nSmokeCo\n',
     'Component.ts': 'export const SmokeComponent = 42;\n',
     'native-react.tsx': 'import type * as React from "react";\nconsole.\nexport const button = <button onc />;\n',
+    'tailwind-badge.tsx': 'export const badge = <div className="bg-re" />;\n',
+    'tailwind.config.cjs': 'module.exports = { content: ["./*.tsx"] };\n',
     'validation.ts': 'export const age: number = "wrong";\n',
     'format.ts': 'const answer={value:42}\n',
     'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', jsx: 'preserve' }, include: ['*.ts', '*.tsx'] }),
@@ -95,10 +98,19 @@ async function main() {
     env: childEnv, log: console.log });
   for (const phase of ['initial', 'reopened']) {
     const resultFile = path.join(base, phase + '.json');
+    const listener = createServer();
+    await new Promise((resolve, reject) => {
+      listener.once('error', reject);
+      listener.listen(0, '127.0.0.1', resolve);
+    });
+    const cdpPort = String(listener.address().port);
+    await new Promise(resolve => listener.close(resolve));
     const args = ['--disable-gpu', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
       '--user-data-dir=' + path.dirname(envPaths.userSettingsDir), '--extensions-dir=' + envPaths.extensionsDir,
+      '--remote-debugging-port=' + cdpPort, '--remote-debugging-address=127.0.0.1',
       '--extensionDevelopmentPath=' + __dirname, '--locale=ru', '--new-window', workspace];
-    const child = spawn(exe, args, { env: { ...childEnv, WORKSTATION_IDE_PHASE: phase, WORKSTATION_IDE_RESULT: resultFile }, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(exe, args, { env: { ...childEnv, WORKSTATION_IDE_PHASE: phase, WORKSTATION_IDE_RESULT: resultFile,
+      WORKSTATION_EDITOR_CDP_PORT: cdpPort }, windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     child.stdout.on('data', data => { log += data; }); child.stderr.on('data', data => { log += data; });
     const status = await new Promise((resolve, reject) => {

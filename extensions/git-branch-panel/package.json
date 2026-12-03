@@ -2,7 +2,7 @@
   "name": "git-branch-panel",
   "displayName": "Git Branch Panel",
   "description": "Панели VS Code для Git, GitHub и npm. Commits, push и pull requests от активного аккаунта GitHub CLI. Запуск npm-скриптов из package.json в терминале VS Code.",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "publisher": "workstation",
   "engines": {
     "vscode": "^1.80.0"

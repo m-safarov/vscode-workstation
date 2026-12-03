@@ -9,11 +9,45 @@ async function until(check, label, timeout = 60000) {
   while (Date.now() < deadline) { if (await check()) return; await pause(200); }
   throw new Error('Timed out: ' + label);
 }
+async function verifyStartupChat(report) {
+  const { connect } = require('../aster-renderer.cjs');
+  let renderer;
+  let connectionError;
+  try {
+    await until(async () => {
+      try { renderer = await connect(); return true; }
+      catch (error) { connectionError = error.message; return false; }
+    }, 'isolated startup renderer', 12000);
+    await until(async () => {
+      report.googleChatSidebar = await renderer.evaluate(`(() => {
+        const primary = document.getElementById('workbench.parts.sidebar');
+        const secondary = document.getElementById('workbench.parts.auxiliarybar');
+        const activity = document.getElementById('workbench.parts.activitybar');
+        const bounds = secondary?.getBoundingClientRect();
+        return {
+          title: secondary?.querySelector('.title h2')?.textContent,
+          visibleOnRight: !!(bounds?.width && bounds.height && bounds.left > (primary?.getBoundingClientRect().left ?? bounds.left)),
+          inLeftActivityBar: Array.from(activity?.querySelectorAll('a[aria-label]') || [])
+            .some(item => item.getAttribute('aria-label').includes('Antigravity')),
+        };
+      })()`);
+      const { title, visibleOnRight, inLeftActivityBar } = report.googleChatSidebar;
+      return title === 'Antigravity' && visibleOnRight && !inLeftActivityBar;
+    }, 'official Google chat opens automatically on the right', 12000);
+  } catch (error) {
+    throw new Error(error.message + ': ' + JSON.stringify(report.googleChatSidebar || connectionError), { cause: error });
+  } finally {
+    renderer?.close();
+  }
+}
 async function run() {
   const report = { passed: false, phase: process.env.WORKSTATION_IDE_PHASE, editorVersion: vscode.version,
     language: vscode.env.language, scope: process.env.WORKSTATION_IDE_SCOPE || 'all', checks: [], extensions: [] };
   const check = (label, action) => { action(); report.checks.push(label); };
   try {
+    fs.writeFileSync(process.env.WORKSTATION_IDE_RESULT + '.progress', 'Google chat opens on startup');
+    await verifyStartupChat(report);
+    report.checks.push('official Google chat appears on the right without a duplicate left activity icon');
     const catalog = require('../../config/extensions.json').filter(item => !item.optional);
     for (const item of catalog) {
       fs.writeFileSync(process.env.WORKSTATION_IDE_RESULT + '.progress', item.id);
@@ -70,6 +104,14 @@ async function run() {
       }, 'native React/JavaScript completion ' + expected);
     }
     report.checks.push('console.log methods and React onClick property suggestions are available with their UI categories enabled');
+    const tailwind = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder, 'tailwind-badge.tsx'));
+    await vscode.window.showTextDocument(tailwind);
+    const classPosition = tailwind.positionAt(tailwind.getText().indexOf('bg-re') + 'bg-re'.length);
+    await until(async () => {
+      const result = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', tailwind.uri, classPosition);
+      return result?.items.some(item => label(item) === 'bg-red-500');
+    }, 'Tailwind CSS suggests a utility inside a React className');
+    report.checks.push('Tailwind CSS language service offers bg-red-500 inside a React className');
     const colors = vscode.workspace.getConfiguration().get('workbench.colorCustomizations');
     const managedColors = require('../../config/settings.json')['workbench.colorCustomizations'];
     for (const key of ['errorLens.errorForeground', 'errorLens.warningForeground']) assert.equal(colors[key], managedColors[key], key);
