@@ -19,7 +19,8 @@ jobs:
       - name: Oxlint (errors fail, warnings are shown)
         run: npm run lint
   macos:
-    runs-on: macos-latest
+    # Run these platform checks on the Intel pool because the ARM64 pool can fail to allocate a runner.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
