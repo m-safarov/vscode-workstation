@@ -29,7 +29,11 @@ async function initGit(panel, cwd) {
 // Every changed file except secrets.
 async function firstCommit(panel, cwd, root) {
   const gitignore = path.join(root, '.gitignore');
-  if (!fs.existsSync(gitignore)) fs.writeFileSync(gitignore, GITIGNORE);
+  try {
+    await fs.promises.writeFile(gitignore, GITIGNORE, { flag: 'wx' });
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+  }
   const state = await loadReadyState(cwd);
   const files = state.changedFiles.filter(item => !item.secret).map(item => item.file);
   if (!files.length) throw new PanelError(tr('В папке нет файлов для первого commit.', 'The folder has no files for the first commit.'));
@@ -76,7 +80,7 @@ async function createOnGitHub(panel, folderName) {
 }
 
 async function chooseRepository(panel, folderName) {
-  const saved = panel.readSavedDefaultRepo?.() || null;
+  const saved = (panel.readSavedDefaultRepoAsync ? await panel.readSavedDefaultRepoAsync() : panel.readSavedDefaultRepo?.()) || null;
   const savedItem = saved
     ? { label: tr(`Подключить сохранённый: ${saved.slug}`, `Connect saved repo: ${saved.slug}`), description: saved.webUrl, url: saved.url }
     : null;

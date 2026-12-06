@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-const { zip } = require('./package-aster.cjs');
+const { zipEntries: zip } = require('./vsix-zip.cjs');
 const root = path.resolve(__dirname, '../extensions/git-branch-panel');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 // The panel's package.json "files" list is the single list of shipped files.

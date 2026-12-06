@@ -7,18 +7,30 @@ const linear = x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4;
 const gamma = x => x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - .055;
 const valid = hex => typeof hex === 'string' && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex);
 
+const HEX_BYTE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+const toHexByte = v => HEX_BYTE[Math.round(gamma(v <= 0 ? 0 : v >= 1 ? 1 : v) * 255)];
+
 function luminance(hex) {
-  return [0, 1, 2].map(i => linear(channel(hex, i))).reduce((sum, x, i) => sum + x * [.2126, .7152, .0722][i], 0);
+  const r = linear(parseInt(hex.slice(1, 3), 16) / 255);
+  const g = linear(parseInt(hex.slice(3, 5), 16) / 255);
+  const b = linear(parseInt(hex.slice(5, 7), 16) / 255);
+  return r * .2126 + g * .7152 + b * .0722;
 }
 function contrast(a, b) {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-  return (x + .05) / (y + .05);
+  const la = luminance(a), lb = luminance(b);
+  return la >= lb ? (la + .05) / (lb + .05) : (lb + .05) / (la + .05);
 }
 function blend(a, b, t) {
-  return '#' + [0, 1, 2].map(i => Math.round((channel(a, i) * (1 - t) + channel(b, i) * t) * 255).toString(16).padStart(2, '0')).join('');
+  const inv = 1 - t;
+  const r = Math.round((channel(a, 0) * inv + channel(b, 0) * t) * 255);
+  const g = Math.round((channel(a, 1) * inv + channel(b, 1) * t) * 255);
+  const bl = Math.round((channel(a, 2) * inv + channel(b, 2) * t) * 255);
+  return '#' + HEX_BYTE[r] + HEX_BYTE[g] + HEX_BYTE[bl];
 }
 function toOklch(hex) {
-  const [r, g, b] = [0, 1, 2].map(i => linear(channel(hex, i)));
+  const r = linear(parseInt(hex.slice(1, 3), 16) / 255);
+  const g = linear(parseInt(hex.slice(3, 5), 16) / 255);
+  const b = linear(parseInt(hex.slice(5, 7), 16) / 255);
   const l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b);
   const m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b);
   const s = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
@@ -29,16 +41,41 @@ function toOklch(hex) {
 }
 // The closest displayable colour: chroma is reduced until it fits sRGB.
 function fromOklch(L, C, H) {
-  L = Math.min(1, Math.max(0, L));
-  for (let c = Math.max(0, C); ; c = Math.max(0, c - .002)) {
-    const a = c * Math.cos(H * Math.PI / 180), b = c * Math.sin(H * Math.PI / 180);
-    const [l, m, s] = [[.3963377774, .2158037573], [-.1055613458, -.0638541728], [-.0894841775, -1.291485548]].map(([x, y]) => (L + x * a + y * b) ** 3);
-    const rgb = [[4.0767416621, -3.3077115913, .2309699292], [-1.2684380046, 2.6097574011, -.3413193965], [-.0041960863, -.7034186147, 1.707614701]]
-      .map(([x, y, z]) => x * l + y * m + z * s);
-    if (c === 0 || rgb.every(v => v >= -1e-4 && v <= 1.0001)) {
-      return '#' + rgb.map(v => Math.round(gamma(Math.min(1, Math.max(0, v))) * 255).toString(16).padStart(2, '0')).join('');
+  L = L < 0 ? 0 : L > 1 ? 1 : L;
+  const c0 = C > 0 ? C : 0;
+  const rad = H * Math.PI / 180;
+  const cosH = Math.cos(rad), sinH = Math.sin(rad);
+  const evalRgb = c => {
+    const a = c * cosH, b = c * sinH;
+    const l = (L + .3963377774 * a + .2158037573 * b) ** 3;
+    const m = (L - .1055613458 * a - .0638541728 * b) ** 3;
+    const s = (L - .0894841775 * a - 1.291485548 * b) ** 3;
+    const r = 4.0767416621 * l - 3.3077115913 * m + .2309699292 * s;
+    const g = -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s;
+    const bl = -.0041960863 * l - .7034186147 * m + 1.707614701 * s;
+    return [r, g, bl];
+  };
+  const fits = rgb => rgb[0] >= -1e-4 && rgb[0] <= 1.0001 && rgb[1] >= -1e-4 && rgb[1] <= 1.0001 && rgb[2] >= -1e-4 && rgb[2] <= 1.0001;
+  let rgb = evalRgb(c0);
+  if (c0 === 0 || fits(rgb)) {
+    return '#' + toHexByte(rgb[0]) + toHexByte(rgb[1]) + toHexByte(rgb[2]);
+  }
+  // Binary search over the 0.002 chroma step grid so the result stays identical
+  // to linear stepping while finishing in <= 8 iterations instead of 200+.
+  let lo = 1, hi = Math.ceil(c0 / .002);
+  let bestRgb = evalRgb(0);
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const c = Math.max(0, c0 - mid * .002);
+    const candidate = evalRgb(c);
+    if (c === 0 || fits(candidate)) {
+      bestRgb = candidate;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
     }
   }
+  return '#' + toHexByte(bestRgb[0]) + toHexByte(bestRgb[1]) + toHexByte(bestRgb[2]);
 }
 // The same hue, moved away from the backgrounds until it reads at `minimum`.
 function readable(color, backgrounds, minimum = 4.6) {

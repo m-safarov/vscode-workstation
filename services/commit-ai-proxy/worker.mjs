@@ -26,18 +26,63 @@ function createEdgeCache(origin, ctx) {
   };
 }
 
+const MAX_BODY_BYTES = 14 * 1024;
+
+async function readBoundedText(request, maxBytes = MAX_BODY_BYTES) {
+  if (!request.body || typeof request.body.getReader !== 'function') {
+    const text = await request.text();
+    const bytes = new TextEncoder().encode(text).length;
+    return { text: bytes > maxBytes ? '' : text, tooLarge: bytes > maxBytes };
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { text: '', tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { text: new TextDecoder().decode(merged), tooLarge: false };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const method = String(request.method || 'GET').toUpperCase();
     const contentLength = Number(request.headers.get('content-length') || '0');
-    if (method === 'POST' && Number.isFinite(contentLength) && contentLength > 14 * 1024) {
+    if (method === 'POST' && Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
       return new Response(JSON.stringify({ ok: false, error: 'Request payload is too large.' }), {
         status: 413,
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
       });
     }
-    const bodyText = method === 'POST' ? await request.text() : '';
+    let bodyText = '';
+    if (method === 'POST') {
+      const read = await readBoundedText(request, MAX_BODY_BYTES);
+      if (read.tooLarge) {
+        return new Response(JSON.stringify({ ok: false, error: 'Request payload is too large.' }), {
+          status: 413,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+        });
+      }
+      bodyText = read.text;
+    }
     const clientIp = request.headers.get('cf-connecting-ip')
       || (request.headers.get('x-forwarded-for') || '').split(',')[0].trim()
       || 'unknown';

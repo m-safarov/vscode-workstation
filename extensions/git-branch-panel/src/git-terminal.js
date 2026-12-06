@@ -46,9 +46,11 @@ const shellTransportGlitch = result => !result.timedOut && !result.closed && !/^
 );
 
 class GitTerminal {
-  constructor(vscode, gitPath) {
+  constructor(vscode, gitPath, options = {}) {
     this.vscode = vscode;
     this.gitPath = gitPath;
+    this.shellIntegrationWaitMs = options.shellIntegrationWaitMs ?? GIT_SHELL_INTEGRATION_WAIT_MS;
+    this.freshTerminalSettleMs = options.freshTerminalSettleMs ?? (process.platform === 'win32' ? FRESH_TERMINAL_SETTLE_MS : 0);
     this.terminal = null;
     this.lastCwd = null;
     this.previousExecution = null;
@@ -125,8 +127,8 @@ class GitTerminal {
     if (!terminal || this.running) return false;
     terminal.show(false);
     if (!terminal.shellIntegration) {
-      const detected = await waitForShellIntegration(window, terminal, GIT_SHELL_INTEGRATION_WAIT_MS);
-      if (detected && process.platform === 'win32') await delay(FRESH_TERMINAL_SETTLE_MS);
+      const detected = await waitForShellIntegration(window, terminal, this.shellIntegrationWaitMs);
+      if (detected && this.freshTerminalSettleMs > 0) await delay(this.freshTerminalSettleMs);
     }
     if (terminal !== this.terminal || this.running) return false;
     terminal.sendText(line, true);
@@ -143,7 +145,7 @@ class GitTerminal {
         this.terminal = reused;
         this.lastCwd = reused.shellIntegration?.cwd?.fsPath || null;
         if (!reused.shellIntegration) {
-          const detected = await waitForShellIntegration(window, this.terminal, GIT_SHELL_INTEGRATION_WAIT_MS);
+          const detected = await waitForShellIntegration(window, this.terminal, this.shellIntegrationWaitMs);
           if (!detected) this.integrationUnavailable = true;
         }
       } else {
@@ -151,9 +153,9 @@ class GitTerminal {
         if (!shell) return null;
         this.terminal = window.createTerminal({ name: NAME, cwd, iconPath: new ThemeIcon('github'), ...shell });
         this.lastCwd = cwd;
-        const detected = await waitForShellIntegration(window, this.terminal, GIT_SHELL_INTEGRATION_WAIT_MS);
+        const detected = await waitForShellIntegration(window, this.terminal, this.shellIntegrationWaitMs);
         if (!detected) this.integrationUnavailable = true;
-        else if (process.platform === 'win32') await delay(FRESH_TERMINAL_SETTLE_MS);
+        else if (this.freshTerminalSettleMs > 0) await delay(this.freshTerminalSettleMs);
       }
     }
     const terminal = this.terminal;

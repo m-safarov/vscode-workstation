@@ -20,11 +20,24 @@ function log(message) {
 
 // Dependency, build cache and git object folders change in bursts (npm install,
 // Next.js/Turbo/Vite rebuilds, fetch) and never change what the panel shows.
-const NOISE = /[\\/](?:node_modules|\.next|\.turbo|\.nuxt|\.svelte-kit|\.vercel|dist|build|out|coverage|\.cache)[\\/]|[\\/]\.git[\\/](?:objects|logs|lfs)[\\/]|[\\/]\.git[\\/].*\.lock$|\.tsbuildinfo$/i;
+const NOISE = /[\\/](?:node_modules|\.next|\.turbo|\.nuxt|\.svelte-kit|\.vercel|dist|build|out|coverage|\.cache)(?:[\\/]|$)|[\\/]\.git[\\/](?:objects|logs|lfs)(?:[\\/]|$)|[\\/]\.git[\\/].*\.lock$|\.tsbuildinfo$/i;
 const GIT_CONFIG = /[\\/]\.git[\\/]config$/;
 
 function isNoise(uri) {
   return NOISE.test(String(uri?.fsPath || ''));
+}
+
+function normalizePathEntry(entry, platform = process.platform) {
+  const trimmed = String(entry || '').trim().replace(/^"|"$/g, '').replace(/[\\/]+$/, '');
+  if (!trimmed) return '';
+  const resolved = path.resolve(trimmed).replace(/[\\/]+$/, '');
+  return platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isDirectoryOnPath(dir, envPath = process.env.Path || process.env.PATH || '', platform = process.platform) {
+  const target = normalizePathEntry(dir, platform);
+  if (!target) return false;
+  return String(envPath).split(path.delimiter).some(entry => normalizePathEntry(entry, platform) === target);
 }
 
 function syncIdentity() {
@@ -51,9 +64,9 @@ function watchRepositoryChanges(refresh) {
   const watcher = vscode.workspace.createFileSystemWatcher('**/*');
   const onChange = uri => {
     const fsPath = String(uri?.fsPath || '');
-    if (NOISE.test(fsPath)) return;
-    refresh();
+    if (fsPath && NOISE.test(fsPath)) return;
     if (fsPath.endsWith('config') && GIT_CONFIG.test(fsPath)) syncIdentity();
+    refresh();
   };
   return [watcher, watcher.onDidCreate(onChange), watcher.onDidChange(onChange), watcher.onDidDelete(onChange)];
 }
@@ -69,8 +82,11 @@ function watchGithubAccount() {
 function activate(context) {
   if (process.platform === 'win32' && context.environmentVariableCollection) {
     const gh = findGhExecutable();
-    if (path.isAbsolute(gh)) context.environmentVariableCollection.prepend('PATH', path.dirname(gh) + path.delimiter);
-    else context.environmentVariableCollection.delete('PATH');
+    if (path.isAbsolute(gh) && !isDirectoryOnPath(path.dirname(gh))) {
+      context.environmentVariableCollection.prepend('PATH', path.dirname(gh) + path.delimiter);
+    } else {
+      context.environmentVariableCollection.delete('PATH');
+    }
   }
   const executable = findGitExecutable(vscode.workspace.getConfiguration('git').get('path'));
   const terminal = new GitTerminal(vscode, executable);
@@ -103,7 +119,7 @@ function activate(context) {
       syncIdentity();
       refresh();
     }),
-    vscode.window.onDidChangeWindowState?.(state => { if (state?.focused) provider?.onGitHubSessionsChanged(); }),
+    vscode.window.onDidChangeWindowState?.(state => { if (state?.focused) void provider?.onWindowFocus(); }),
     ...scripts.register(),
     terminal,
     { dispose: () => { provider?.dispose(); configureGit({ terminal: null }); outputChannel?.dispose?.(); outputChannel = null; } },
@@ -118,4 +134,4 @@ function deactivate() {
   outputChannel = null;
 }
 
-module.exports = { activate, deactivate, isNoise, HEAD_SCHEME, createHeadContentProvider };
+module.exports = { activate, deactivate, isNoise, isDirectoryOnPath, HEAD_SCHEME, createHeadContentProvider };

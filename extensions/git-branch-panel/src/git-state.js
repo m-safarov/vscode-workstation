@@ -153,6 +153,18 @@ function realPathSafe(target) {
   }
 }
 
+async function realPathSafeAsync(target) {
+  try {
+    return await fs.promises.realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+function pathExistsAsync(target) {
+  return fs.promises.access(target).then(() => true, () => false);
+}
+
 // Fast zero-spawn filesystem discovery for standard repositories and worktrees.
 function findGitRootFast(cwd) {
   if (!cwd) return null;
@@ -191,51 +203,95 @@ function findGitRootFast(cwd) {
   return null;
 }
 
+async function findGitRootFastAsync(cwd) {
+  if (!cwd) return null;
+  let dir = await realPathSafeAsync(cwd);
+  for (let depth = 0; depth < 32; depth++) {
+    const candidate = path.join(dir, '.git');
+    try {
+      const stat = await fs.promises.lstat(candidate);
+      if (stat.isDirectory()) {
+        if (await pathExistsAsync(path.join(candidate, 'HEAD'))) {
+          const gitDir = await realPathSafeAsync(candidate);
+          return { root: dir, gitDir, commonDir: gitDir };
+        }
+        return null;
+      }
+      if (stat.isFile()) {
+        const content = (await fs.promises.readFile(candidate, 'utf8')).trim();
+        const m = content.match(/^gitdir:\s*(.+)$/i);
+        if (m) {
+          const gitDir = await realPathSafeAsync(path.resolve(dir, m[1].trim()));
+          let commonDir = gitDir;
+          const commondirFile = path.join(gitDir, 'commondir');
+          try {
+            const relCommon = (await fs.promises.readFile(commondirFile, 'utf8')).trim();
+            if (relCommon) commonDir = await realPathSafeAsync(path.resolve(gitDir, relCommon));
+          } catch {}
+          if (await pathExistsAsync(path.join(gitDir, 'HEAD'))) return { root: dir, gitDir, commonDir };
+        }
+        return null;
+      }
+    } catch {}
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+function parseGitConfigRemotesText(text) {
+  if (/^\s*\[include(?:If)?[\s\]]/im.test(text)) return null;
+  const remotes = [];
+  const urls = new Map();
+  let currentRemote = null;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    if (line.startsWith('[')) {
+      const m = line.match(/^\[remote\s+"([^"]+)"\]$/i);
+      currentRemote = m ? m[1] : null;
+      if (currentRemote && !remotes.includes(currentRemote)) remotes.push(currentRemote);
+      continue;
+    }
+    if (currentRemote) {
+      const eq = line.indexOf('=');
+      if (eq > 0 && line.slice(0, eq).trim().toLowerCase() === 'url') {
+        let val = line.slice(eq + 1).trim();
+        if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
+          val = val.slice(1, -1).replace(/\\(["\\])/g, '$1');
+        } else {
+          val = val.replace(/\s+[#;].*$/, '').trim();
+        }
+        if (val) urls.set(currentRemote, val);
+      }
+    }
+  }
+  return { remotes, originUrl: urls.get('origin') || null };
+}
+
 // Reads remote names and origin URL directly from .git/config in <0.2ms (0 git spawns).
 // Falls back to real `git config` when `[include]` / `[includeIf]` directives exist.
 function readGitConfigRemotesFast(gitDir, commonDir = gitDir) {
   try {
     const configPath = path.join(commonDir || gitDir, 'config');
     if (!fs.existsSync(configPath)) return null;
-    const text = fs.readFileSync(configPath, 'utf8');
-    if (/^\s*\[include(?:If)?[\s\]]/im.test(text)) return null;
-    const remotes = [];
-    const urls = new Map();
-    let currentRemote = null;
-    for (const rawLine of text.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('#') || line.startsWith(';')) continue;
-      if (line.startsWith('[')) {
-        const m = line.match(/^\[remote\s+"([^"]+)"\]$/i);
-        currentRemote = m ? m[1] : null;
-        if (currentRemote && !remotes.includes(currentRemote)) remotes.push(currentRemote);
-        continue;
-      }
-      if (currentRemote) {
-        const eq = line.indexOf('=');
-        if (eq > 0 && line.slice(0, eq).trim().toLowerCase() === 'url') {
-          let val = line.slice(eq + 1).trim();
-          if (val.startsWith('"') && val.endsWith('"') && val.length >= 2) {
-            val = val.slice(1, -1).replace(/\\(["\\])/g, '$1');
-          } else {
-            val = val.replace(/\s+[#;].*$/, '').trim();
-          }
-          if (val) urls.set(currentRemote, val);
-        }
-      }
-    }
-    return { remotes, originUrl: urls.get('origin') || null };
+    return parseGitConfigRemotesText(fs.readFileSync(configPath, 'utf8'));
   } catch {
     return null;
   }
 }
 
-// Fast startup helper for syncWorkspaceIdentity: resolves root + origin without spawning git.exe.
-function readRepoMetaFast(cwd) {
-  const located = findGitRootFast(cwd);
-  if (!located) return null;
-  const parsed = readGitConfigRemotesFast(located.gitDir, located.commonDir);
-  if (!parsed) return null;
+async function readGitConfigRemotesFastAsync(gitDir, commonDir = gitDir) {
+  try {
+    const configPath = path.join(commonDir || gitDir, 'config');
+    return parseGitConfigRemotesText(await fs.promises.readFile(configPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function buildRepoMeta(cwd, located, parsed) {
   const gh = parseGitHubRemote(parsed.originUrl);
   return {
     cwd,
@@ -247,6 +303,23 @@ function readRepoMetaFast(cwd) {
     isGitHub: gh !== null,
     repoName: gh ? `${gh.owner}/${gh.repository}` : path.basename(located.root),
   };
+}
+
+// Fast startup helper for syncWorkspaceIdentity: resolves root + origin without spawning git.exe.
+function readRepoMetaFast(cwd) {
+  const located = findGitRootFast(cwd);
+  if (!located) return null;
+  const parsed = readGitConfigRemotesFast(located.gitDir, located.commonDir);
+  if (!parsed) return null;
+  return buildRepoMeta(cwd, located, parsed);
+}
+
+async function readRepoMetaFastAsync(cwd) {
+  const located = await findGitRootFastAsync(cwd);
+  if (!located) return null;
+  const parsed = await readGitConfigRemotesFastAsync(located.gitDir, located.commonDir);
+  if (!parsed) return null;
+  return buildRepoMeta(cwd, located, parsed);
 }
 
 function parseGitHubRemote(remote) {
@@ -297,7 +370,7 @@ async function listWorktrees(cwd) {
       const gitDir = await runGit(['rev-parse', '--absolute-git-dir'], currentPath);
       for (const name of ['rebase-merge/head-name', 'rebase-apply/head-name', 'BISECT_START', 'rebase-merge/update-refs']) {
         let contents;
-        try { contents = fs.readFileSync(path.join(gitDir, name), 'utf8'); }
+        try { contents = await fs.promises.readFile(path.join(gitDir, name), 'utf8'); }
         catch (error) { if (error.code === 'ENOENT') continue; throw error; }
         for (const ref of contents.trim().split(/\r?\n/)) {
           if (ref.startsWith('refs/heads/')) byBranch.set(ref.slice('refs/heads/'.length), currentPath);
@@ -341,9 +414,9 @@ async function readRefs(cwd) {
   return { local, remote, remoteByHost, originHead };
 }
 
-function readCurrentBranchFast(gitDir) {
+async function readCurrentBranchFast(gitDir) {
   try {
-    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    const head = (await fs.promises.readFile(path.join(gitDir, 'HEAD'), 'utf8')).trim();
     if (head.startsWith('ref: refs/heads/')) return head.slice('ref: refs/heads/'.length);
     if (/^[0-9a-f]{40,64}$/i.test(head)) return '';
   } catch {}
@@ -384,10 +457,15 @@ async function getConflictFiles(cwd) {
   return output.split('\0').filter(Boolean);
 }
 
-function readOperation(gitDir) {
+async function readOperation(gitDir) {
+  const [mergeInProgress, rebaseMerge, rebaseApply] = await Promise.all([
+    pathExistsAsync(path.join(gitDir, 'MERGE_HEAD')),
+    pathExistsAsync(path.join(gitDir, 'rebase-merge')),
+    pathExistsAsync(path.join(gitDir, 'rebase-apply')),
+  ]);
   return {
-    mergeInProgress: fs.existsSync(path.join(gitDir, 'MERGE_HEAD')),
-    rebaseInProgress: fs.existsSync(path.join(gitDir, 'rebase-merge')) || fs.existsSync(path.join(gitDir, 'rebase-apply')),
+    mergeInProgress,
+    rebaseInProgress: rebaseMerge || rebaseApply,
   };
 }
 
@@ -411,18 +489,17 @@ async function countAheadBehind(cwd, branch, refs, remote, upstreamInfo) {
   return { ahead: ahead || 0, behind: behind || 0 };
 }
 
-function computeDiffStamp(root, changedFiles) {
+async function computeDiffStamp(root, changedFiles) {
   if (!root || !Array.isArray(changedFiles) || !changedFiles.length) return '';
-  const parts = [];
-  for (const item of changedFiles.slice(0, 20)) {
-    if (!item?.file || item.secret) continue;
+  const items = changedFiles.slice(0, 20).filter(item => item?.file && !item.secret);
+  const parts = await Promise.all(items.map(async item => {
     try {
-      const stat = fs.lstatSync(path.join(root, item.file));
-      parts.push(`${item.file}:${item.status}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+      const stat = await fs.promises.lstat(path.join(root, item.file));
+      return `${item.file}:${item.status}:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
     } catch {
-      parts.push(`${item.file}:${item.status}:0`);
+      return `${item.file}:${item.status}:0`;
     }
-  }
+  }));
   return parts.join('|');
 }
 
@@ -442,8 +519,8 @@ async function collectState(cwd) {
     state.error = tr('Открой папку проекта.', 'Open a project folder.');
     return state;
   }
-  const fastRepo = findGitRootFast(cwd);
-  const fastConfig = fastRepo ? readGitConfigRemotesFast(fastRepo.gitDir, fastRepo.commonDir) : null;
+  const fastRepo = await findGitRootFastAsync(cwd);
+  const fastConfig = fastRepo ? await readGitConfigRemotesFastAsync(fastRepo.gitDir, fastRepo.commonDir) : null;
   // On real repositories: 2 git.exe calls total (status --porcelain=v2 + for-each-ref),
   // reading .git/config directly from disk instead of 7 separate subprocess spawns.
   const [location, remote, remotes, refs, statusRaw] = await Promise.all([
@@ -464,7 +541,7 @@ async function collectState(cwd) {
   state.remote = remote;
   state.remotes = remotes.length ? remotes : (remote ? ['origin'] : []);
   state.isGitHub = gh !== null;
-  Object.assign(state, readOperation(state.gitDir));
+  Object.assign(state, await readOperation(state.gitDir));
   if (statusRaw === null) {
     state.stale = true;
     state.error = tr('Не удалось прочитать git status. Обнови панель.', 'Could not read git status. Refresh the panel.');
@@ -476,7 +553,7 @@ async function collectState(cwd) {
   if (parsedStatus.isV2 && parsedStatus.branch !== null) {
     state.branch = parsedStatus.branch;
   } else {
-    const fastBranch = readCurrentBranchFast(state.gitDir);
+    const fastBranch = await readCurrentBranchFast(state.gitDir);
     state.branch = fastBranch !== null ? fastBranch : await runGit(['branch', '--show-current'], cwd).catch(() => '');
   }
   if (!state.branch) {
@@ -504,7 +581,6 @@ async function collectState(cwd) {
   state.hasCommits = refs.local.has(state.branch);
   if (parsedStatus.isV2 && /^[0-9a-f]{7,}$/i.test(parsedStatus.oid)) state.headShort = parsedStatus.oid.slice(0, 7);
   state.changedFiles = changedFiles;
-  state.diffStamp = computeDiffStamp(state.root, changedFiles);
 
   const upstreamInfo = parsedStatus.isV2
     ? { upstream: parsedStatus.upstream, upstreamRemote: parsedStatus.upstreamRemote, upstreamBranch: parsedStatus.upstreamBranch }
@@ -523,7 +599,12 @@ async function collectState(cwd) {
     ? Promise.resolve({ ahead: parsedStatus.ahead, behind: parsedStatus.behind })
     : countAheadBehind(cwd, state.branch, refs, remote, upstreamInfo);
 
-  const [conflicts, aheadBehind] = await Promise.all([conflictsPromise, aheadBehindPromise]);
+  const [diffStamp, conflicts, aheadBehind] = await Promise.all([
+    computeDiffStamp(state.root, changedFiles),
+    conflictsPromise,
+    aheadBehindPromise,
+  ]);
+  state.diffStamp = diffStamp;
   state.conflicts = conflicts;
   Object.assign(state, aheadBehind);
   return state;
@@ -536,8 +617,11 @@ module.exports = {
   parseGitHubRemote,
   usesGitHubIdentity,
   findGitRootFast,
+  findGitRootFastAsync,
   readGitConfigRemotesFast,
+  readGitConfigRemotesFastAsync,
   readRepoMetaFast,
+  readRepoMetaFastAsync,
   readOriginUrl,
   readRemotes,
   readUpstream,

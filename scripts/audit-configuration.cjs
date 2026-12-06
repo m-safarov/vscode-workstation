@@ -2,70 +2,101 @@
 const fs = require('node:fs'), path = require('node:path');
 const { stripJsonComments } = require('../lib/jsonc');
 const root = path.resolve(__dirname, '..');
+const PRIMITIVE_RE = /(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
+
 function scan(text) {
-  JSON.parse(stripJsonComments(text));
-  let position = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const parsed = JSON.parse(stripJsonComments(text));
+  const len = text.length;
+  let position = len > 0 && text.charCodeAt(0) === 0xfeff ? 1 : 0;
   const duplicates = [], empty = [];
-  const lines = [0];
-  for (let index = 0; index < text.length; index++) if (text[index] === '\n') lines.push(index + 1);
+  let lines = null;
   function lineAt(index) {
+    if (!lines) {
+      lines = [0];
+      for (let i = 0; i < len; i++) if (text.charCodeAt(i) === 10) lines.push(i + 1);
+    }
     let low = 0, high = lines.length;
     while (low < high) { const middle = (low + high) >>> 1; if (lines[middle] <= index) low = middle + 1; else high = middle; }
     return low;
   }
   function space() {
-    while (position < text.length) {
+    while (position < len) {
+      const code = text.charCodeAt(position);
+      if (code === 32 || code === 9 || code === 10 || code === 13) { position++; continue; }
+      if (code === 47 && position + 1 < len) {
+        const next = text.charCodeAt(position + 1);
+        if (next === 47) {
+          const nl = text.indexOf('\n', position + 2);
+          position = nl === -1 ? len : nl + 1;
+          continue;
+        }
+        if (next === 42) {
+          const end = text.indexOf('*/', position + 2);
+          if (end < 0) throw new Error('Unterminated JSON comment');
+          position = end + 2;
+          continue;
+        }
+      }
       if (/\s/.test(text[position])) { position++; continue; }
-      if (text.slice(position, position + 2) === '//') { position += 2; while (position < text.length && text[position] !== '\n') position++; continue; }
-      if (text.slice(position, position + 2) === '/*') { const end = text.indexOf('*/', position + 2); if (end < 0) throw new Error('Unterminated JSON comment'); position = end + 2; continue; }
       break;
     }
   }
   function string() {
     const start = position++;
-    while (position < text.length) {
-      if (text[position] === '\\') { position += 2; continue; }
-      if (text[position++] === '"') return JSON.parse(text.slice(start, position));
+    let hasEscape = false;
+    while (position < len) {
+      const code = text.charCodeAt(position);
+      if (code === 92) { hasEscape = true; position += 2; continue; }
+      if (code === 34) {
+        position++;
+        return hasEscape ? JSON.parse(text.slice(start, position)) : text.slice(start + 1, position - 1);
+      }
+      position++;
     }
     throw new Error('Unterminated JSON string');
   }
   function value(location) {
     space();
-    if (text[position] === '"') { string(); return; }
-    if (text[position] === '{') {
+    const code = text.charCodeAt(position);
+    if (code === 34) { string(); return; }
+    if (code === 123) { // '{'
       position++; space(); const seen = new Map(); let count = 0;
-      while (text[position] !== '}') {
+      while (position < len && text.charCodeAt(position) !== 125) {
         const start = position, key = string(); space();
-        if (text[position++] !== ':') throw new Error('Expected property colon');
+        if (text.charCodeAt(position++) !== 58) throw new Error('Expected property colon');
         const child = location + '[' + JSON.stringify(key) + ']';
         if (seen.has(key)) duplicates.push({ path: child, firstLine: seen.get(key), line: lineAt(start) });
-        else seen.set(key, lineAt(start));
+        else seen.set(key, start);
         count++; value(child); space();
-        if (text[position] !== ',') break;
+        if (text.charCodeAt(position) !== 44) break;
         position++; space();
       }
-      if (text[position++] !== '}') throw new Error('Expected closing object');
+      if (text.charCodeAt(position++) !== 125) throw new Error('Expected closing object');
       if (!count) empty.push({ path: location, type: 'object' });
       return;
     }
-    if (text[position] === '[') {
+    if (code === 91) { // '['
       position++; space(); let count = 0;
-      while (text[position] !== ']') {
+      while (position < len && text.charCodeAt(position) !== 93) {
         value(location + '[' + count++ + ']'); space();
-        if (text[position] !== ',') break;
+        if (text.charCodeAt(position) !== 44) break;
         position++; space();
       }
-      if (text[position++] !== ']') throw new Error('Expected closing array');
+      if (text.charCodeAt(position++) !== 93) throw new Error('Expected closing array');
       if (!count) empty.push({ path: location, type: 'array' });
       return;
     }
-    const match = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(text.slice(position));
+    PRIMITIVE_RE.lastIndex = position;
+    const match = PRIMITIVE_RE.exec(text);
     if (!match) throw new Error('Expected JSON value');
     position += match[0].length;
   }
   value('$'); space();
-  if (position !== text.length) throw new Error('Unexpected content after JSON value');
-  return { duplicates, empty };
+  if (position !== len) throw new Error('Unexpected content after JSON value');
+  for (const dup of duplicates) dup.firstLine = lineAt(dup.firstLine);
+  const result = { duplicates, empty };
+  Object.defineProperty(result, 'parsed', { value: parsed });
+  return result;
 }
 function files(directory) {
   return fs.readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap(entry => {
@@ -75,12 +106,20 @@ function files(directory) {
     return /\.jsonc?$/.test(entry.name) ? [relative] : [];
   }).sort();
 }
-function audit() {
+function auditInternal() {
   const entries = [];
   for (const file of ['config', 'extensions'].flatMap(files)) {
-    try { entries.push({ file, ...scan(fs.readFileSync(path.join(root, file), 'utf8')) }); }
-    catch (error) { entries.push({ file, error: error.message, duplicates: [], empty: [] }); }
+    try {
+      const scanned = scan(fs.readFileSync(path.join(root, file), 'utf8'));
+      const entry = { file, duplicates: scanned.duplicates, empty: scanned.empty };
+      Object.defineProperty(entry, 'parsed', { value: scanned.parsed });
+      entries.push(entry);
+    } catch (error) { entries.push({ file, error: error.message, duplicates: [], empty: [] }); }
   }
+  return entries;
+}
+function audit() {
+  const entries = auditInternal();
   return { scope: 'Source config and local extension JSON/JSONC only; not private user settings or proof of runtime support.',
     files: entries.length, invalid: entries.filter(entry => entry.error), duplicates: entries.flatMap(entry => entry.duplicates.map(item => ({ file: entry.file, ...item }))),
     empty: entries.flatMap(entry => entry.empty.map(item => ({ file: entry.file, ...item }))) };
@@ -98,13 +137,14 @@ function inventoryValues(file, rootValue) {
   return entries;
 }
 function inventory() {
-  const summary = audit();
-  if (summary.invalid.length || summary.duplicates.length) throw new Error('Cannot inventory invalid or duplicate-key configuration');
+  const scannedEntries = auditInternal();
+  if (scannedEntries.some(entry => entry.error || entry.duplicates.length)) {
+    throw new Error('Cannot inventory invalid or duplicate-key configuration');
+  }
   const entries = [];
-  const sourceFiles = ['config', 'extensions'].flatMap(files);
-  for (const file of sourceFiles) entries.push(...inventoryValues(file, JSON.parse(stripJsonComments(fs.readFileSync(path.join(root, file), 'utf8')))));
+  for (const item of scannedEntries) entries.push(...inventoryValues(item.file, item.parsed));
   return { scope: 'Source JSON/JSONC values; paths and types are static inventory, not proof of host support or runtime behavior. Personal profiles and non-JSON configuration are excluded.',
-    files: sourceFiles.length, values: entries.length, entries };
+    files: scannedEntries.length, values: entries.length, entries };
 }
 if (require.main === module) {
   if (process.argv.includes('--inventory')) {

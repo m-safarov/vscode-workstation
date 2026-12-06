@@ -230,7 +230,9 @@
     "**/dist/**",
     "**/build/**",
     "**/out/**",
-    "**/coverage/**"
+    "**/coverage/**",
+    "**/.vite/**",
+    "**/.cache/**"
   ],
   "tailwindCSS.lint.cssConflict": "warning",
   "tailwindCSS.lint.invalidTailwindDirective": "error",
@@ -324,6 +326,10 @@
       "italic": false
     }
   ],
+  "security.workspace.trust.enabled": false,
+  "security.workspace.trust.startupPrompt": "never",
+  "security.workspace.trust.banner": "never",
+  "security.workspace.trust.emptyWindow": true,
   "security.workspace.trust.untrustedFiles": "open",
   "git.enableSmartCommit": true,
   "git.autofetch": true,
@@ -353,10 +359,20 @@
   "files.watcherExclude": {
     "**/.git/objects/**": true,
     "**/.git/subtree-cache/**": true,
+    "**/node_modules/.cache/**": true,
     "**/.next/**": true,
+    "**/.nuxt/**": true,
+    "**/.svelte-kit/**": true,
     "**/.turbo/**": true,
     "**/.vercel/**": true,
+    "**/.vite/**": true,
+    "**/.parcel-cache/**": true,
+    "**/.pnpm-store/**": true,
+    "**/.yarn/cache/**": true,
     "**/coverage/**": true,
+    "**/storybook-static/**": true,
+    "**/playwright-report/**": true,
+    "**/test-results/**": true,
     "**/dist/**": true,
     "**/build/**": true,
     "**/out/**": true,
@@ -368,25 +384,41 @@
     "**/.next": true,
     "**/.turbo": true,
     "**/.vercel": true,
+    "**/.vite": true,
+    "**/.cache": true,
+    "**/.pnpm-store": true,
     "**/coverage": true,
+    "**/playwright-report": true,
+    "**/test-results": true,
     "**/dist": true,
     "**/build": true,
     "**/out": true,
     "**/.git": true,
-    "**/*.tsbuildinfo": true
+    "**/*.tsbuildinfo": true,
+    "**/package-lock.json": true,
+    "**/yarn.lock": true,
+    "**/pnpm-lock.yaml": true,
+    "**/bun.lock": true,
+    "**/bun.lockb": true
   },
   "typescript.preferences.includePackageJsonAutoImports": "on",
   "typescript.preferences.autoImportFileExcludePatterns": [
     "**/node_modules/.cache/**",
     "**/.next/**",
     "**/.turbo/**",
-    "**/.vercel/**"
+    "**/.vercel/**",
+    "**/.vite/**",
+    "**/.cache/**",
+    "**/coverage/**"
   ],
   "javascript.preferences.autoImportFileExcludePatterns": [
     "**/node_modules/.cache/**",
     "**/.next/**",
     "**/.turbo/**",
-    "**/.vercel/**"
+    "**/.vercel/**",
+    "**/.vite/**",
+    "**/.cache/**",
+    "**/coverage/**"
   ],
   "editor.suggestSelection": "first",
   "editor.minimap.enabled": false,
@@ -445,6 +477,11 @@
   "workbench.startupEditor": "none",
   "extensions.ignoreRecommendations": true,
   "telemetry.telemetryLevel": "off",
+  "redhat.telemetry.enabled": false,
   "search.followSymlinks": false,
-  "workbench.enableExperiments": false
+  "workbench.enableExperiments": false,
+  "vitest.configSearchPatternInclude": "**/.vitest.vscode-explicit.config.{ts,js,mjs,cjs,cts,mts}",
+  "vitest.configSearchPatternExclude": "{**/node_modules/**,**/vendor/**,**/.*/**,**/*.d.ts,**/dist/**,**/build/**,**/out/**,**/coverage/**,**/.next/**,**/.turbo/**,**/.vercel/**}",
+  "vitest.disableWorkspaceWarning": true,
+  "vitest.logLevel": "info"
 }

@@ -322,3 +322,17 @@ test('Line height follows the font size, so a large Aster font size never overla
   const preview = fs.readFileSync(path.join(repoRoot, 'extensions/aster-appearance/panel.css'), 'utf8');
   assert.match(preview, new RegExp('pre\\.code \\{[^}]*line-height:' + lineHeight + ';'), 'the Aster preview uses the same line height');
 });
+
+test('Vitest remains in the catalog while staying silent on non-Vitest projects and YAML telemetry stays off', () => {
+  const settings = JSON.parse(fs.readFileSync(path.join(repoRoot, 'config/settings.json'), 'utf8'));
+  const vitestEntry = catalog.find(item => item.id === 'vitest.explorer');
+  assert.ok(vitestEntry && vitestEntry.trackLatest === true, 'vitest.explorer remains in the catalog');
+  assert.equal(settings['vitest.disableWorkspaceWarning'], true);
+  assert.equal(settings['vitest.logLevel'], 'info');
+  assert.equal(settings['vitest.configSearchPatternInclude'], '**/.vitest.vscode-explicit.config.{ts,js,mjs,cjs,cts,mts}');
+  assert.equal(settings['redhat.telemetry.enabled'], false);
+  assert.equal(settings['security.workspace.trust.enabled'], false);
+  assert.equal(settings['security.workspace.trust.startupPrompt'], 'never');
+  assert.equal(settings['security.workspace.trust.banner'], 'never');
+  assert.equal(settings['security.workspace.trust.emptyWindow'], true);
+});

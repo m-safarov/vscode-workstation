@@ -3,6 +3,14 @@
 const fs = require('node:fs');
 const { inflateRawSync } = require('node:zlib');
 const { createHash } = require('node:crypto');
+const { crc32 } = require('./vsix-zip.cjs');
+
+function compareSemverTriplet(a, b) {
+  const left = a.split('.').map(Number);
+  const right = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i] - right[i];
+  return 0;
+}
 
 function engineCompatible(engine, version, date) {
   if (engine === '*') return true;
@@ -38,8 +46,8 @@ function selectCompatibleVersion(extension, target) {
       && (!item.targetPlatform || item.targetPlatform === 'universal' || item.targetPlatform === target.platform)
       && engineCompatible(property('Microsoft.VisualStudio.Code.Engine'), target.version, target.date);
   }).sort((a, b) => {
-    const left = a.version.split('.').map(Number), right = b.version.split('.').map(Number);
-    for (let index = 0; index < 3; index++) if (left[index] !== right[index]) return right[index] - left[index];
+    const cmp = compareSemverTriplet(b.version, a.version);
+    if (cmp !== 0) return cmp;
     return Number(b.targetPlatform === target.platform) - Number(a.targetPlatform === target.platform);
   });
   if (!versions.length) throw new Error('No stable Marketplace release is compatible with VS Code ' + target.version + ' on ' + target.platform);
@@ -60,7 +68,7 @@ async function latestCompatibleVersion(id, target, fetchImpl) {
   const selected = selectCompatibleVersion(extension, target);
   const stable = (extension.versions || []).filter(item => /^\d+\.\d+\.\d+$/.test(item.version)
     && item.properties?.find(property => property.key === 'Microsoft.VisualStudio.Code.PreRelease')?.value !== 'true');
-  const absoluteLatestVersion = stable.map(item => item.version).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+  const absoluteLatestVersion = stable.map(item => item.version).sort(compareSemverTriplet).at(-1);
   return { ...selected, absoluteLatestVersion, selectionReason: absoluteLatestVersion === selected.version
     ? 'Latest stable matches the IDE target' : `Newer stable releases do not match VS Code ${target.version}, ${target.platform}, or its build date` };
 }
@@ -92,7 +100,7 @@ async function latestCompatibleVersionsBatch(ids, target, fetchImpl = fetch) {
       const selected = selectCompatibleVersion(extension, target);
       const stable = (extension.versions || []).filter(item => /^\d+\.\d+\.\d+$/.test(item.version)
         && item.properties?.find(property => property.key === 'Microsoft.VisualStudio.Code.PreRelease')?.value !== 'true');
-      const absoluteLatestVersion = stable.map(item => item.version).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+      const absoluteLatestVersion = stable.map(item => item.version).sort(compareSemverTriplet).at(-1);
       results[key] = {
         ...selected,
         absoluteLatestVersion,
@@ -107,11 +115,11 @@ async function latestCompatibleVersionsBatch(ids, target, fetchImpl = fetch) {
   return { results, errors };
 }
 
-async function downloadExtensionsBatch(jobs, target, fetchImpl = fetch, concurrency = 4) {
+async function downloadExtensionsBatch(jobs, target, fetchImpl = fetch, concurrency = 6) {
   const queue = Array.isArray(jobs) ? jobs.slice() : [];
   const results = {};
   const errors = {};
-  const workerCount = Math.max(1, Math.min(Number(concurrency) || 4, queue.length || 1));
+  const workerCount = Math.max(1, Math.min(Number(concurrency) || 6, queue.length || 1));
   async function worker() {
     while (queue.length) {
       const job = queue.shift();
@@ -136,41 +144,36 @@ function parseVsixManifest(size, read, expectedId, expectedVersion) {
     if (tail.readUInt32LE(offset) === 0x06054b50 && offset + 22 + tail.readUInt16LE(offset + 20) === tail.length) { end = offset; break; }
   }
   if (end < 0) throw new Error('Invalid or truncated VSIX archive');
-  const entries = tail.readUInt16LE(end + 10), central = tail.readUInt32LE(end + 16), endOffset = tailOffset + end;
+  const entries = tail.readUInt16LE(end + 10), centralSize = tail.readUInt32LE(end + 12), central = tail.readUInt32LE(end + 16), endOffset = tailOffset + end;
   if (!entries || entries === 65535 || tail.readUInt16LE(end + 4) || tail.readUInt16LE(end + 6)
-    || central + tail.readUInt32LE(end + 12) !== endOffset) throw new Error('Invalid VSIX directory');
-  let offset = central, manifest;
+    || central + centralSize !== endOffset) throw new Error('Invalid VSIX directory');
+  // Read the entire Central Directory in one I/O call instead of 2 reads per entry.
+  const directory = read(central, centralSize);
+  let offset = 0, manifest;
   for (let index = 0; index < entries; index++) {
-    if (offset + 46 > endOffset) throw new Error('Invalid VSIX directory');
-    const header = read(offset, 46);
-    if (header.readUInt32LE(0) !== 0x02014b50) throw new Error('Invalid VSIX directory');
-    const compressedSize = header.readUInt32LE(20), length = header.readUInt32LE(24);
-    const nameLength = header.readUInt16LE(28), extraLength = header.readUInt16LE(30), commentLength = header.readUInt16LE(32);
+    if (offset + 46 > centralSize) throw new Error('Invalid VSIX directory');
+    if (directory.readUInt32LE(offset) !== 0x02014b50) throw new Error('Invalid VSIX directory');
+    const compressedSize = directory.readUInt32LE(offset + 20), length = directory.readUInt32LE(offset + 24);
+    const nameLength = directory.readUInt16LE(offset + 28), extraLength = directory.readUInt16LE(offset + 30), commentLength = directory.readUInt16LE(offset + 32);
     const next = offset + 46 + nameLength + extraLength + commentLength;
-    if (next > endOffset) throw new Error('Invalid VSIX entry');
-    const name = read(offset + 46, nameLength).toString('utf8');
-    if (name === 'extension/package.json') {
-      if (manifest || length > 1024 * 1024 || compressedSize > 2 * 1024 * 1024 || (header.readUInt16LE(8) & 1)) throw new Error('Invalid VSIX manifest entry');
-      const local = header.readUInt32LE(42);
+    if (next > centralSize) throw new Error('Invalid VSIX entry');
+    if (nameLength === 22 && directory.subarray(offset + 46, offset + 46 + nameLength).toString('utf8') === 'extension/package.json') {
+      if (manifest || length > 1024 * 1024 || compressedSize > 2 * 1024 * 1024 || (directory.readUInt16LE(offset + 8) & 1)) throw new Error('Invalid VSIX manifest entry');
+      const local = directory.readUInt32LE(offset + 42);
       if (local + 30 > central) throw new Error('Invalid VSIX local header');
       const localHeader = read(local, 30);
       if (localHeader.readUInt32LE(0) !== 0x04034b50) throw new Error('Invalid VSIX local header');
       const start = local + 30 + localHeader.readUInt16LE(26) + localHeader.readUInt16LE(28);
       if (start + compressedSize > central) throw new Error('Truncated VSIX manifest');
-      const compressed = read(start, compressedSize), method = header.readUInt16LE(10);
+      const compressed = read(start, compressedSize), method = directory.readUInt16LE(offset + 10);
       const content = method === 0 ? compressed : method === 8 ? inflateRawSync(compressed, { maxOutputLength: 1024 * 1024 }) : null;
       if (!content || content.length !== length) throw new Error('Invalid VSIX manifest size or compression');
-      let crc = 0xffffffff;
-      for (const byte of content) {
-        crc ^= byte;
-        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-      }
-      if (((crc ^ 0xffffffff) >>> 0) !== header.readUInt32LE(16)) throw new Error('VSIX manifest checksum mismatch');
+      if (crc32(content) !== directory.readUInt32LE(offset + 16)) throw new Error('VSIX manifest checksum mismatch');
       manifest = JSON.parse(content.toString('utf8'));
     }
     offset = next;
   }
-  if (offset !== endOffset) throw new Error('Invalid VSIX directory');
+  if (offset !== centralSize) throw new Error('Invalid VSIX directory');
   if (!manifest || `${manifest.publisher}.${manifest.name}`.toLowerCase() !== expectedId.toLowerCase()
     || !/^\d+\.\d+\.\d+(?:[-+][0-9a-z.+-]+)?$/i.test(manifest.version)
     || (expectedVersion && manifest.version !== expectedVersion)) throw new Error('Downloaded VSIX identity or version mismatch');
@@ -185,7 +188,7 @@ function readVsixManifestFile(file, expectedId, expectedVersion) {
   const fd = fs.openSync(file, 'r');
   try {
     return parseVsixManifest(fs.fstatSync(fd).size, (offset, length) => {
-      const bytes = Buffer.alloc(length);
+      const bytes = Buffer.allocUnsafe(length);
       let received = 0;
       while (received < length) {
         const count = fs.readSync(fd, bytes, received, length - received, offset + received);
@@ -217,32 +220,33 @@ async function downloadExtension(id, version, file, fetchImpl = fetch, target, e
     } else break;
   }
   if (!response.ok) throw new Error(`Microsoft Marketplace returned HTTP ${response.status} for ${id}@${version}`);
-  let fd, created = false, size = 0;
+  let handle, created = false, size = 0;
   const hash = createHash('sha256');
   try {
-    fd = fs.openSync(file, 'wx', 0o600);
+    handle = await fs.promises.open(file, 'wx', 0o600);
     created = true;
-    for await (const chunk of response.body) {
+    for await (const rawChunk of response.body) {
+      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
       size += chunk.length;
       if (size > 128 * 1024 * 1024) throw new Error('VSIX download exceeds size limit');
       let written = 0;
       while (written < chunk.length) {
-        const count = fs.writeSync(fd, chunk, written, chunk.length - written);
-        if (!count) throw new Error('VSIX download could not be written');
-        written += count;
+        const res = await handle.write(chunk, written, chunk.length - written);
+        if (!res.bytesWritten) throw new Error('VSIX download could not be written');
+        written += res.bytesWritten;
       }
       hash.update(chunk);
     }
-    fs.closeSync(fd); fd = undefined;
+    await handle.close(); handle = undefined;
     const manifest = readVsixManifestFile(file, id, requestedVersion === 'latest' ? undefined : requestedVersion);
     if (target && !engineCompatible(manifest.engines?.vscode, target.version, target.date)) throw new Error('Downloaded VSIX engine does not match its compatible Marketplace metadata');
-    return { id, version: manifest.version, targetPlatform: selected?.targetPlatform || null, sha256: hash.digest('hex') };
+    return { id, version: manifest.version, targetPlatform: platformParam || null, sha256: hash.digest('hex') };
   } catch (error) {
-    if (fd !== undefined) { fs.closeSync(fd); fd = undefined; }
-    if (created) fs.unlinkSync(file);
+    if (handle !== undefined) { await handle.close().catch(() => {}); handle = undefined; }
+    if (created) fs.rmSync(file, { force: true });
     throw error;
   } finally {
-    if (fd !== undefined) fs.closeSync(fd);
+    if (handle !== undefined) await handle.close().catch(() => {});
   }
 }
 
@@ -255,7 +259,7 @@ if (require.main === module) {
   } else if (id === '--metadata-batch') {
     work = latestCompatibleVersionsBatch(JSON.parse(version), JSON.parse(file), fetch);
   } else if (id === '--download-batch') {
-    work = downloadExtensionsBatch(JSON.parse(version), file ? JSON.parse(file) : undefined, fetch, Number(target) || 4);
+    work = downloadExtensionsBatch(JSON.parse(version), file ? JSON.parse(file) : undefined, fetch, Number(target) || 6);
   } else {
     work = downloadExtension(id, version, file, fetch, target ? JSON.parse(target) : undefined);
   }

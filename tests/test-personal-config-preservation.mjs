@@ -276,3 +276,88 @@ test('Retired setup shortcuts leave both merge directions while personal shortcu
     assert.equal(merged.filter(binding => binding.command === 'editor.action.formatDocument').length, 2);
   }
 });
+
+test('Legacy chat.tools.terminal.autoApprove wildcard stays stripped while personal approvals and denials survive', t => {
+  const managed = require('../config/settings.json');
+  const onlyWildcard = mergeSettings({ 'chat.tools.terminal.autoApprove': { '/.*/': true } }, managed);
+  assert.equal(Object.hasOwn(onlyWildcard, 'chat.tools.terminal.autoApprove'), false, 'wildcard-only autoApprove is deleted');
+
+  const mixed = mergeSettings({
+    'chat.tools.terminal.autoApprove': { '/.*/': true, 'npm test': true, 'rm -rf': false },
+  }, managed);
+  assert.deepEqual(mixed['chat.tools.terminal.autoApprove'], { 'npm test': true, 'rm -rf': false },
+    'wildcard is stripped while explicit personal allow/deny rules survive');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workstation-autoapprove-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const customRoots = { userProfile: path.join(root, 'User'), gitBashPath: process.execPath };
+  const env = require('../lib/paths').getEnvironmentPaths(customRoots);
+  fs.mkdirSync(path.dirname(env.settingsJson), { recursive: true });
+  fs.writeFileSync(env.settingsJson, JSON.stringify({
+    'chat.tools.terminal.autoApprove': { '/.*/': true },
+    'workbench.settings.applyToAllProfiles': ['personal.shared.key'],
+    'errorLens.enabledDiagnosticLevels': ['error', 'warning', 'info', 'hint'],
+  }, null, 2));
+  const result = require('../lib/installer').runInstaller({
+    customRoots, applyProfile: true, quietCompletion: true,
+    skipExtensions: true, skipAgentBrowser: true, skipFont: true, skipPermissions: true, log() {},
+  });
+  assert.equal(result.success, true);
+  const writtenSettings = JSON.parse(fs.readFileSync(env.settingsJson, 'utf8'));
+  const editorProfileFile = path.join(env.workstationConfigDir, 'workstation-setup', 'editor-profile.json');
+  const writtenProfile = JSON.parse(fs.readFileSync(editorProfileFile, 'utf8'));
+  assert.equal(Object.hasOwn(writtenSettings, 'chat.tools.terminal.autoApprove'), false,
+    'installer must never resurrect retired wildcard chat.tools.terminal.autoApprove');
+  assert.equal(Object.hasOwn(writtenProfile.settings, 'chat.tools.terminal.autoApprove'), false);
+  assert.ok(writtenSettings['workbench.settings.applyToAllProfiles'].includes('personal.shared.key'));
+  assert.ok(writtenProfile.settings['workbench.settings.applyToAllProfiles'].includes('personal.shared.key'),
+    'editor-profile.json preserves merged array-valued personal applyToAllProfiles entries');
+  assert.deepEqual(writtenProfile.settings['errorLens.enabledDiagnosticLevels'], ['error', 'warning', 'info', 'hint'],
+    'editor-profile.json preserves user errorLens.enabledDiagnosticLevels array');
+});
+
+test('Sticky onboardTheme clears on Mode 2 updates after studio shown, theme customization, or version upgrade while staying idempotent before first launch', t => {
+  const { runInstaller } = require('../lib/installer');
+  const { getEnvironmentPaths } = require('../lib/paths');
+
+  function freshProfile(tag) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `workstation-onboard-${tag}-`));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const customRoots = { userProfile: path.join(root, 'User'), gitBashPath: process.execPath };
+    const env = getEnvironmentPaths(customRoots);
+    const editorProfileFile = path.join(env.workstationConfigDir, 'workstation-setup', 'editor-profile.json');
+    const opts = { customRoots, applyProfile: true, quietCompletion: true, skipExtensions: true, skipAgentBrowser: true, skipFont: true, skipPermissions: true, log() {} };
+    assert.equal(runInstaller(opts).success, true);
+    assert.equal(JSON.parse(fs.readFileSync(editorProfileFile, 'utf8')).onboardTheme, true, 'fresh install sets onboardTheme=true');
+    return { env, editorProfileFile, opts };
+  }
+
+  // Case 1: Idempotent repeat before studio was shown keeps onboardTheme=true
+  const pending = freshProfile('pending');
+  assert.equal(runInstaller(pending.opts).success, true);
+  assert.equal(JSON.parse(fs.readFileSync(pending.editorProfileFile, 'utf8')).onboardTheme, true);
+
+  // Case 2: starter-studio-shown marker clears onboardTheme
+  const shown = freshProfile('shown');
+  const marker = path.join(shown.env.userSettingsDir, 'globalStorage', 'workstation.aster-appearance', 'starter-studio-shown');
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, 'shown');
+  assert.equal(runInstaller(shown.opts).success, true);
+  assert.equal(JSON.parse(fs.readFileSync(shown.editorProfileFile, 'utf8')).onboardTheme, false);
+
+  // Case 3: Customized workbench.colorTheme clears onboardTheme
+  const themed = freshProfile('themed');
+  const themedSettings = JSON.parse(fs.readFileSync(themed.env.settingsJson, 'utf8'));
+  themedSettings['workbench.colorTheme'] = 'Aster Latte Mist';
+  fs.writeFileSync(themed.env.settingsJson, JSON.stringify(themedSettings, null, 2));
+  assert.equal(runInstaller(themed.opts).success, true);
+  assert.equal(JSON.parse(fs.readFileSync(themed.editorProfileFile, 'utf8')).onboardTheme, false);
+
+  // Case 4: setupVersion upgrade clears sticky onboardTheme
+  const upgraded = freshProfile('upgraded');
+  const oldProfile = JSON.parse(fs.readFileSync(upgraded.editorProfileFile, 'utf8'));
+  oldProfile.setupVersion = '4.0.4';
+  fs.writeFileSync(upgraded.editorProfileFile, JSON.stringify(oldProfile, null, 2));
+  assert.equal(runInstaller(upgraded.opts).success, true);
+  assert.equal(JSON.parse(fs.readFileSync(upgraded.editorProfileFile, 'utf8')).onboardTheme, false);
+});

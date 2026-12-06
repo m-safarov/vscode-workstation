@@ -6,9 +6,12 @@ const crypto = require('node:crypto');
 const {execFile} = require('node:child_process');
 const run = (file,args) => new Promise((resolve,reject)=>execFile(file,args,{windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},
   (error,stdout,stderr)=>error?reject(new Error(error.killed?path.basename(file)+' не ответил за 60 секунд.':fontError(stderr||error.message))):resolve(stdout)));
+let cachedPowerShell = null;
 function windowsPowerShell() {
+  if (cachedPowerShell !== null) return cachedPowerShell;
   const full = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return fs.existsSync(full) ? full : 'powershell.exe';
+  cachedPowerShell = fs.existsSync(full) ? full : 'powershell.exe';
+  return cachedPowerShell;
 }
 // What Windows or the registration script reported, in plain Russian.
 const ERRORS = [
@@ -47,6 +50,17 @@ function stageBundled(root,font,stage) {
   }
   return staged;
 }
+async function stageBundledAsync(root,font,stage) {
+  const ttfFiles = font.files.filter(item=>item.file.endsWith('.ttf'));
+  const staged = await Promise.all(ttfFiles.map(async item => {
+    const bytes = await fs.promises.readFile(path.join(root, item.file));
+    if (hash(bytes) !== item.sha256) throw new Error('Файл шрифта в расширении повреждён (SHA-256 не совпадает): ' + item.file);
+    const file = path.join(stage, 'Aster-' + font.id + '-' + item.sha256.slice(0, 12) + '.ttf');
+    await fs.promises.writeFile(file, bytes, { flag: 'wx' });
+    return file;
+  }));
+  return staged;
+}
 async function copyForUser(staged) {
   const target=process.platform==='linux'?path.join(os.homedir(),'.local/share/fonts'):path.join(os.homedir(),'Library/Fonts');
   await fs.promises.mkdir(target,{recursive:true});
@@ -54,11 +68,17 @@ async function copyForUser(staged) {
   try {
     for (const file of staged) {
       const destination=path.join(target,path.basename(file));
-      if (fs.existsSync(destination)) { if(hash(fs.readFileSync(file))!==hash(fs.readFileSync(destination))) throw new Error('В системе уже есть другой файл шрифта с тем же именем; он оставлен как есть: '+destination); }
-      else { await fs.promises.copyFile(file,destination,fs.constants.COPYFILE_EXCL);created.push(destination); }
+      try {
+        await fs.promises.copyFile(file,destination,fs.constants.COPYFILE_EXCL);
+        created.push(destination);
+      } catch (copyError) {
+        if (copyError.code !== 'EEXIST') throw copyError;
+        const [srcBytes, dstBytes] = await Promise.all([fs.promises.readFile(file), fs.promises.readFile(destination)]);
+        if (hash(srcBytes) !== hash(dstBytes)) throw new Error('В системе уже есть другой файл шрифта с тем же именем; он оставлен как есть: '+destination);
+      }
     }
     if(process.platform==='linux') await run('fc-cache',['-f',target]);
-  } catch(error) { for(const file of created) await fs.promises.unlink(file); throw error; }
+  } catch(error) { for(const file of created) await fs.promises.unlink(file).catch(()=>{}); throw error; }
 }
 // Registers one family for the current OS user. The registration script's exit
 // code is the proof; `visible` says whether font detection already lists it.
@@ -66,7 +86,7 @@ async function register(root,font,storage) {
   await fs.promises.mkdir(storage,{recursive:true});
   const stage = await fs.promises.mkdtemp(path.join(storage,'aster-font-'));
   try {
-    const staged = stageBundled(root,font,stage);
+    const staged = await stageBundledAsync(root,font,stage);
     if (process.platform==='win32') await run(windowsPowerShell(),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'install-font.ps1'),'-Stage',stage]);
     else if (process.platform==='linux' || process.platform==='darwin') await copyForUser(staged);
     else throw new Error('Установка шрифтов недоступна в этой операционной системе.');
@@ -83,12 +103,21 @@ async function install(root,font,storage) {
 // so a restart or another window never installs or announces it again.
 const RECORD='installed-fonts.json', LOCK='installing-fonts.lock', STALE_LOCK_MS=10*60*1000;
 const version = font => hash(font.files.filter(item=>item.file.endsWith('.ttf')).map(item=>item.sha256).join('\n'));
+function parseRecord(raw) {
+  const value = JSON.parse(raw);
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
 function readRecord(storage) {
-  try { const value=JSON.parse(fs.readFileSync(path.join(storage,RECORD),'utf8')); return value&&typeof value==='object'&&!Array.isArray(value)?value:{}; }
+  try { return parseRecord(fs.readFileSync(path.join(storage,RECORD),'utf8')); }
+  catch { return {}; }
+}
+async function readRecordAsync(storage) {
+  try { return parseRecord(await fs.promises.readFile(path.join(storage,RECORD),'utf8')); }
   catch { return {}; }
 }
 async function record(storage,fonts) {
-  const next={...readRecord(storage),...Object.fromEntries(fonts.map(font=>[font.id,version(font)]))};
+  if (!fonts.length) return;
+  const next={...(await readRecordAsync(storage)),...Object.fromEntries(fonts.map(font=>[font.id,version(font)]))};
   const temporary=path.join(storage,RECORD+'.'+process.pid+'.tmp');
   await fs.promises.writeFile(temporary,JSON.stringify(next,null,2));
   await fs.promises.rename(temporary,path.join(storage,RECORD));
@@ -96,14 +125,20 @@ async function record(storage,fonts) {
 const recorded = (storage,fonts) => { const done=readRecord(storage); return fonts.filter(font=>done[font.id]===version(font)).map(font=>font.id); };
 
 // Only one window installs at a time; a lock left by a crashed window expires.
-function acquireLock(storage) {
+async function acquireLockAsync(storage) {
   const file=path.join(storage,LOCK);
   for (let attempt=0; attempt<2; attempt++) {
-    try { fs.closeSync(fs.openSync(file,'wx')); return ()=>fs.rmSync(file,{force:true}); }
-    catch (error) {
+    try {
+      const handle = await fs.promises.open(file,'wx');
+      await handle.close();
+      return ()=>fs.promises.rm(file,{force:true}).catch(()=>{});
+    } catch (error) {
       if (error.code!=='EEXIST') throw error;
-      if (Date.now()-fs.statSync(file).mtimeMs<STALE_LOCK_MS) return null;
-      fs.rmSync(file,{force:true});
+      let stat;
+      try { stat = await fs.promises.stat(file); }
+      catch (statError) { if (statError.code==='ENOENT') continue; throw statError; }
+      if (Date.now()-stat.mtimeMs<STALE_LOCK_MS) return null;
+      await fs.promises.rm(file,{force:true}).catch(()=>{});
     }
   }
   return null;
@@ -112,11 +147,14 @@ function acquireLock(storage) {
 // Installs every bundled family that is neither recorded nor listed by the OS.
 // Returns the ids installed now; failures are reported and retried next start.
 async function ensureBundled(root,fonts,storage) {
+  const quickDone = await readRecordAsync(storage);
+  if (fonts.every(font => quickDone[font.id] === version(font))) return {added:[],failed:[]};
   await fs.promises.mkdir(storage,{recursive:true});
-  const release=acquireLock(storage);
+  const release = await acquireLockAsync(storage);
   if (!release) return {added:[],failed:[],busy:true};
   try {
-    const done=new Set(recorded(storage,fonts)), pending=fonts.filter(font=>!done.has(font.id));
+    const done = await readRecordAsync(storage);
+    const pending = fonts.filter(font => done[font.id] !== version(font));
     if (!pending.length) return {added:[],failed:[]};
     const present=await installed(pending).catch(()=>({}));
     await record(storage,pending.filter(font=>present[font.id]));
@@ -126,6 +164,6 @@ async function ensureBundled(root,fonts,storage) {
       catch (error) { failed.push(font.id+': '+error.message); }
     }
     return {added,failed};
-  } finally { release(); }
+  } finally { await release(); }
 }
-module.exports={installed,install,ensureBundled,stageBundled,recorded,version,RECORD};
+module.exports={installed,install,ensureBundled,stageBundled,stageBundledAsync,recorded,version,RECORD};

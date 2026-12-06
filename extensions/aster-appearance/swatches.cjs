@@ -52,18 +52,51 @@ const arrange = cards => SECTIONS.flatMap(({ name, kind }) => {
 
 // The IDE's own theme files are JSON with comments and trailing commas.
 function parseJsonc(text) {
-  let out = '', inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i], next = text[i + 1];
+  const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const strippedParts = [];
+  let inString = false, escaped = false, segStart = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
     if (inString) {
-      out += char;
-      if (char === '\\') { out += next ?? ''; i++; } else if (char === '"') inString = false;
-    } else if (char === '"') { inString = true; out += char; }
-    else if (char === '/' && next === '/') { while (i < text.length && text[i] !== '\n') i++; out += '\n'; }
-    else if (char === '/' && next === '*') { const end = text.indexOf('*/', i + 2); i = end < 0 ? text.length : end + 1; }
-    else out += char;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === '/' && input[i + 1] === '/') {
+      if (i > segStart) strippedParts.push(input.slice(segStart, i));
+      while (i < input.length && input[i] !== '\n') i++;
+      if (i < input.length) strippedParts.push('\n');
+      segStart = i + 1;
+    } else if (ch === '/' && input[i + 1] === '*') {
+      if (i > segStart) strippedParts.push(input.slice(segStart, i));
+      strippedParts.push(' ');
+      const end = input.indexOf('*/', i + 2);
+      i = end < 0 ? input.length : end + 1;
+      segStart = i + 1;
+    }
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  if (segStart < input.length) strippedParts.push(input.slice(segStart));
+  const stripped = strippedParts.length === 1 ? strippedParts[0] : strippedParts.join('');
+  const cleanedParts = [];
+  inString = false; escaped = false; segStart = 0;
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (!inString && ch === ',') {
+      let after = i + 1;
+      while (after < stripped.length && (stripped[after] === ' ' || stripped[after] === '\t' || stripped[after] === '\r' || stripped[after] === '\n')) after++;
+      if (stripped[after] === '}' || stripped[after] === ']') {
+        if (i > segStart) cleanedParts.push(stripped.slice(segStart, i));
+        segStart = i + 1;
+        continue;
+      }
+    }
+    if (inString && escaped) escaped = false;
+    else if (inString && ch === '\\') escaped = true;
+    else if (ch === '"') inString = !inString;
+  }
+  if (segStart < stripped.length) cleanedParts.push(stripped.slice(segStart));
+  return JSON.parse(cleanedParts.length === 1 ? cleanedParts[0] : cleanedParts.join(''));
 }
 
 // A theme file can include another; its own entries come after the included ones and win.

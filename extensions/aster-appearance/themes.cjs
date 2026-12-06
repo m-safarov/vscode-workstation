@@ -13,7 +13,24 @@ const PREFIX = 'Aster ';
 const LEGACY_BASE = { dark: 'Visual Studio Dark', light: 'Visual Studio Light' };
 const KEYS = { colors: 'workbench.colorCustomizations', tokens: 'editor.tokenColorCustomizations', semantic: 'editor.semanticTokenColorCustomizations' };
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-const THEMES = palettes.map(([name]) => JSON.parse(fs.readFileSync(path.join(__dirname, 'themes', slug(name) + '.json'), 'utf8')));
+const PALETTE_META = palettes.map(([name, type]) => ({ name, type }));
+const PALETTE_NAMES = palettes.map(([name]) => name);
+const PALETTE_INDEX = new Map(PALETTE_NAMES.map((name, index) => [name.toLowerCase(), index]));
+const loadedThemes = Array.from({ length: PALETTE_NAMES.length });
+function loadThemeAt(index) {
+  if (loadedThemes[index] === undefined) {
+    loadedThemes[index] = JSON.parse(fs.readFileSync(path.join(__dirname, 'themes', slug(PALETTE_NAMES[index]) + '.json'), 'utf8'));
+  }
+  return loadedThemes[index];
+}
+let allThemesLoaded = false;
+function getThemes() {
+  if (!allThemesLoaded) {
+    for (let i = 0; i < PALETTE_NAMES.length; i++) loadThemeAt(i);
+    allThemesLoaded = true;
+  }
+  return loadedThemes;
+}
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const themeId = theme => PREFIX + theme.name;
@@ -22,7 +39,12 @@ function find(name) {
   if (typeof name !== 'string') return undefined;
   let key = name.trim().toLowerCase();
   if (key.startsWith(PREFIX.toLowerCase())) key = key.slice(PREFIX.length);
-  return THEMES.find(theme => theme.name.toLowerCase() === key) || THEMES.find(theme => theme.name === palettes.legacy[key]);
+  let index = PALETTE_INDEX.get(key);
+  if (index === undefined) {
+    const mapped = palettes.legacy[key];
+    if (typeof mapped === 'string') index = PALETTE_INDEX.get(mapped.toLowerCase());
+  }
+  return index === undefined ? undefined : loadThemeAt(index);
 }
 // The palette behind a workbench.colorTheme value, only for Aster's own ids.
 const fromColorTheme = value => typeof value === 'string' && value.startsWith(PREFIX) ? find(value) : undefined;
@@ -57,26 +79,73 @@ function blocks(theme, colorCustomizations, tuned = {}) {
 // A block is Aster's when it has the shape of one of its palettes (code colours
 // may be retuned); anything else in a theme scope belongs to the user.
 const scopes = rules => JSON.stringify((Array.isArray(rules) ? rules : []).map(rule => rule?.scope));
+const tokenScopesCache = new WeakMap();
+function themeTokenScopes(theme) {
+  let cached = tokenScopesCache.get(theme);
+  if (cached === undefined) {
+    cached = scopes(theme.tokenColors);
+    tokenScopesCache.set(theme, cached);
+  }
+  return cached;
+}
+const semanticKeysCache = new WeakMap();
+function themeSemanticKeys(theme) {
+  let cached = semanticKeysCache.get(theme);
+  if (cached === undefined) {
+    cached = JSON.stringify(Object.keys(theme.semanticTokenColors));
+    semanticKeysCache.set(theme, cached);
+  }
+  return cached;
+}
 function owned(kind, block) {
-  return THEMES.some(theme => {
-    const expected = blocks(theme, {})[kind];
-    if (kind === 'tokens') return Object.keys(object(block)).length === 1 && scopes(block.textMateRules) === scopes(expected.textMateRules);
-    if (kind === 'semantic') return object(block).enabled === true && Object.keys(object(block)).length === 2
-      && same(Object.keys(object(block.rules)), Object.keys(expected.rules));
-    return Object.keys(object(block)).length > 0 && Object.entries(object(block)).every(([key, value]) => expected[key] === value);
-  });
+  const value = object(block);
+  const keys = Object.keys(value);
+  if (kind === 'tokens') {
+    if (keys.length !== 1 || !Array.isArray(value.textMateRules)) return false;
+    const actualScopes = scopes(value.textMateRules);
+    for (let i = 0; i < PALETTE_NAMES.length; i++) {
+      if (actualScopes === themeTokenScopes(loadThemeAt(i))) return true;
+    }
+    return false;
+  }
+  if (kind === 'semantic') {
+    if (value.enabled !== true || keys.length !== 2) return false;
+    const actualRuleKeys = JSON.stringify(Object.keys(object(value.rules)));
+    for (let i = 0; i < PALETTE_NAMES.length; i++) {
+      if (actualRuleKeys === themeSemanticKeys(loadThemeAt(i))) return true;
+    }
+    return false;
+  }
+  if (!keys.length) return false;
+  const entries = Object.entries(value);
+  for (let i = 0; i < PALETTE_NAMES.length; i++) {
+    const colors = loadThemeAt(i).colors;
+    if (entries.every(([k, v]) => colors[k] === v)) return true;
+  }
+  return false;
 }
 // Aster 1.x wrote whole palettes (hundreds of colours, ~130 token rules) into
 // the Visual Studio base-theme scopes; older palette versions had other values,
 // so there the shape decides: only Aster keys, and far more than anyone types.
-const ALL_COLOR_KEYS = new Set(THEMES.flatMap(theme => Object.keys(theme.colors)));
-const ALL_SEMANTIC_KEYS = new Set(THEMES.flatMap(theme => Object.keys(theme.semanticTokenColors)));
+let allColorKeysCache = null;
+let allSemanticKeysCache = null;
+const getAllColorKeys = () => allColorKeysCache ||= new Set(getThemes().flatMap(theme => Object.keys(theme.colors)));
+const getAllSemanticKeys = () => allSemanticKeysCache ||= new Set(getThemes().flatMap(theme => Object.keys(theme.semanticTokenColors)));
 function legacyOwned(kind, block) {
   const value = object(block);
-  if (kind === 'colors') return Object.keys(value).length >= 50 && Object.keys(value).every(key => ALL_COLOR_KEYS.has(key));
+  if (kind === 'colors') {
+    const keys = Object.keys(value);
+    if (keys.length < 50) return false;
+    const known = getAllColorKeys();
+    return keys.every(key => known.has(key));
+  }
   if (kind === 'tokens') return Object.keys(value).length === 1 && Array.isArray(value.textMateRules) && value.textMateRules.length >= 50
     && value.textMateRules.every(rule => rule?.scope && typeof rule.settings?.foreground === 'string');
-  return value.enabled === true && Object.keys(object(value.rules)).length >= 10 && Object.keys(value.rules).every(key => ALL_SEMANTIC_KEYS.has(key));
+  if (value.enabled !== true) return false;
+  const ruleKeys = Object.keys(object(value.rules));
+  if (ruleKeys.length < 10) return false;
+  const known = getAllSemanticKeys();
+  return ruleKeys.every(key => known.has(key));
 }
 const isLegacyScope = key => key === `[${LEGACY_BASE.dark}]` || key === `[${LEGACY_BASE.light}]`;
 // Scopes Aster may own: the Aster 1.x base themes and every Aster theme id.
@@ -205,4 +274,6 @@ function migrateLegacy(settings) {
   return changes;
 }
 
-module.exports = { PREFIX, LEGACY_BASE, KEYS, THEMES, RANGE, find, fromColorTheme, themeId, tuning, blocks, owned, legacyOwned, blockChanges, themeChanges, pending, migrateLegacy };
+const exported = { PREFIX, LEGACY_BASE, KEYS, PALETTE_META, RANGE, find, fromColorTheme, themeId, tuning, blocks, owned, legacyOwned, blockChanges, themeChanges, pending, migrateLegacy };
+Object.defineProperty(exported, 'THEMES', { enumerable: true, get: getThemes });
+module.exports = exported;

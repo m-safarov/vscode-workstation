@@ -9,11 +9,18 @@ const { tr } = require('./text');
 
 const TIMEOUT_MS = 15000;
 const DEFAULT_API_BASE = 'https://api.github.com';
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 // Resolves with { status, data }; rejects when GitHub cannot be reached or
 // does not answer within the timeout.
-function requestGitHub(method, apiPath, { token, body, timeout = TIMEOUT_MS, apiBase = DEFAULT_API_BASE } = {}) {
+function requestGitHub(method, apiPath, { token, body, timeout = TIMEOUT_MS, apiBase = DEFAULT_API_BASE, maxResponseBytes = MAX_RESPONSE_BYTES } = {}) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
     const payload = body ? JSON.stringify(body) : '';
     const headers = { 'User-Agent': 'git-branch-panel', Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
     if (token) headers.Authorization = 'Bearer ' + token;
@@ -21,17 +28,30 @@ function requestGitHub(method, apiPath, { token, body, timeout = TIMEOUT_MS, api
     const url = apiBase.replace(/\/+$/, '') + apiPath;
     const transport = url.startsWith('http://') ? http : https;
     const request = transport.request(url, { method, headers, timeout }, response => {
-      let text = '';
+      const chunks = [];
+      let bytes = 0;
       response.setEncoding('utf8');
-      response.on('data', chunk => { text += chunk; });
+      response.on('data', chunk => {
+        if (settled) return;
+        bytes += Buffer.byteLength(chunk, 'utf8');
+        if (bytes > maxResponseBytes) {
+          const error = new Error(`GitHub API response exceeded ${maxResponseBytes} bytes`);
+          response.destroy?.(error);
+          request.destroy(error);
+          finish(reject, error);
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on('error', error => finish(reject, error));
       response.on('end', () => {
         let data = null;
-        try { data = JSON.parse(text); } catch {}
-        resolve({ status: response.statusCode, data });
+        try { data = JSON.parse(chunks.join('')); } catch {}
+        finish(resolve, { status: response.statusCode, data });
       });
     });
     request.on('timeout', () => request.destroy(new Error(`no answer within ${Math.round(timeout / 1000)} s`)));
-    request.on('error', reject);
+    request.on('error', error => finish(reject, error));
     request.end(payload);
   });
 }

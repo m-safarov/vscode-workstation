@@ -484,8 +484,9 @@ test('Latest download, identity, inventory, compatibility and registration failu
   const f = fixture(t), cli = path.join(f.base, 'editor'); put(cli);
   for (const failure of ['download', 'identity', 'inventory', 'incompatible', 'unregistered']) {
     let artifact, installs = 0;
+    const waits = [];
     const result = installExtension(cli, failure === 'identity' ? 'other.extension' : 'workstation.calm-typescript', {
-      trackLatest: true, log() {}, listInstalled() {
+      trackLatest: true, sleep: ms => waits.push(ms), log() {}, listInstalled() {
         if (failure === 'inventory') throw new Error('inventory unavailable');
         return [{ id: 'workstation.calm-typescript', version: '3.1.2' }];
       }, run(file, args) {
@@ -498,6 +499,7 @@ test('Latest download, identity, inventory, compatibility and registration failu
       } });
     assert.equal(result.success, false, failure);
     assert.equal(installs, ['incompatible', 'unregistered'].includes(failure) ? 3 : 0);
+    assert.deepEqual(waits, ['incompatible', 'unregistered'].includes(failure) ? [500, 1000] : [], failure);
     assert.equal(fs.existsSync(artifact), false);
   }
 });
@@ -508,12 +510,13 @@ test('A transient latest-package CLI crash retries the verified artifact once an
     const cli = path.join(f.base, platform, platform === 'win32' ? 'editor.cmd' : 'editor');
     put(cli);
     let downloads = 0, installs = 0, registered = false, artifact;
+    const waits = [];
     const attempt = () => {
       installs++;
       if (installs === 1) throw new Error('Transient Electron fatal process error');
       registered = true;
     };
-    const result = installExtension(cli, 'workstation.calm-typescript', { trackLatest: true, platform, log() {},
+    const result = installExtension(cli, 'workstation.calm-typescript', { trackLatest: true, platform, sleep: ms => waits.push(ms), log() {},
       listInstalled: () => registered ? [{ id: 'workstation.calm-typescript', version: calmVersion }] : [],
       run(file, args) {
         if (file === process.execPath) {
@@ -526,6 +529,7 @@ test('A transient latest-package CLI crash retries the verified artifact once an
     assert.equal(result.success, true, JSON.stringify(result));
     assert.equal(downloads, 1, 'CLI retries reuse one validated download');
     assert.equal(installs, 2, 'The crashed CLI is retried, then stops after verified success');
+    assert.deepEqual(waits, [500], platform);
     assert.equal(fs.existsSync(artifact), false, 'The temporary package is still cleaned up');
   }
 });
@@ -533,7 +537,8 @@ test('A transient latest-package CLI crash retries the verified artifact once an
 test('Three failed CLI attempts stay a failure even when the expected version appears registered after a crash', t => {
   const f = fixture(t), cli = path.join(f.base, 'editor'); put(cli);
   let downloads = 0, installs = 0;
-  const result = installExtension(cli, 'workstation.calm-typescript', { trackLatest: true, log() {},
+  const waits = [];
+  const result = installExtension(cli, 'workstation.calm-typescript', { trackLatest: true, sleep: ms => waits.push(ms), log() {},
     listInstalled: () => installs ? [{ id: 'workstation.calm-typescript', version: calmVersion }] : [],
     run(file, args) {
       if (file === process.execPath) { downloads++; put(args.at(-1), archive); return { status: 0 }; }
@@ -544,6 +549,7 @@ test('Three failed CLI attempts stay a failure even when the expected version ap
   assert.match(result.error, /did not register after 3 installation attempts/);
   assert.equal(downloads, 1);
   assert.equal(installs, 3);
+  assert.deepEqual(waits, [500, 1000]);
 });
 
 test('Stale cleanup requires valid current registration and preserves extensions with similar prefixes', t => {

@@ -260,22 +260,26 @@ test('Production trackLatest repeats check metadata without downloading a health
 test('Metadata retries transient failures without downloading and fails permanent HTTP errors immediately', t => {
   const f = reusableFixture(t), cli = path.join(f.base, 'editor'); fs.writeFileSync(cli, 'fixture');
   let attempts = 0;
+  const retryWaits = [];
   const result = installExtension(cli, f.id, { trackLatest: true, target: f.target, extensionsDir: f.extensionsDir,
-    listInstalled: () => f.inventory, log() {}, run(_file, args) {
+    listInstalled: () => f.inventory, sleep: ms => retryWaits.push(ms), log() {}, run(_file, args) {
       assert.equal(args[1], '--metadata'); attempts++;
       return attempts === 1 ? { status: 1, stderr: 'Marketplace metadata HTTP 503' }
         : { status: 0, stdout: JSON.stringify({ version: f.version }) };
     } });
   assert.equal(result.success, true); assert.equal(attempts, 2);
+  assert.deepEqual(retryWaits, [500]);
   attempts = 0;
+  const deniedWaits = [];
   const denied = installExtension(cli, f.id, { trackLatest: true, target: f.target, extensionsDir: f.extensionsDir,
-    listInstalled: () => f.inventory, log() {}, run() { attempts++; return { status: 1, stderr: 'Marketplace metadata HTTP 403' }; } });
+    listInstalled: () => f.inventory, sleep: ms => deniedWaits.push(ms), log() {}, run() { attempts++; return { status: 1, stderr: 'Marketplace metadata HTTP 403' }; } });
   assert.equal(denied.success, false); assert.equal(attempts, 1);
+  assert.deepEqual(deniedWaits, []);
 });
 
 test('Three transient metadata failures reuse only a healthy compatible package without downloading', t => {
   for (const condition of ['healthy', 'absent', 'damaged', 'incompatible']) {
-    const f = reusableFixture(t), logs = [];
+    const f = reusableFixture(t), logs = [], waits = [];
     const cli = path.join(f.base, 'editor'); fs.writeFileSync(cli, 'fixture');
     if (condition === 'damaged') fs.unlinkSync(path.join(f.packageDir, 'out/extension.js'));
     if (condition === 'incompatible') { f.manifest.engines.vscode = '^999.0.0'; f.save(); }
@@ -283,6 +287,7 @@ test('Three transient metadata failures reuse only a healthy compatible package 
     const result = installExtension(cli, f.id, {
       trackLatest: true, target: f.target, extensionsDir: f.extensionsDir,
       listInstalled: () => condition === 'absent' ? [] : f.inventory,
+      sleep: ms => waits.push(ms),
       log: message => logs.push(message),
       run(_file, args) {
         assert.equal(args[1], '--metadata', 'Fallback must never download or install');
@@ -291,6 +296,7 @@ test('Three transient metadata failures reuse only a healthy compatible package 
       },
     });
     assert.equal(attempts, 3, condition);
+    assert.deepEqual(waits, [500, 1000], condition);
     if (condition === 'healthy') {
       assert.deepEqual(result, { success: true, skipped: true, version: f.version, metadataChecked: false });
       assert.ok(logs.some(message => /WARNING.*Freshness was not checked/.test(message)));

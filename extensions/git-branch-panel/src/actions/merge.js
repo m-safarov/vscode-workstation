@@ -2,6 +2,7 @@
 
 const { runGit } = require('../git-runner');
 const { collectState, getConflictFiles, readOriginUrl, readRemotes } = require('../git-state');
+const { githubFetchArgs } = require('../github-cli');
 const { PanelError } = require('../git-errors');
 const { gitAuthorEnv } = require('../identity');
 const { tr } = require('../text');
@@ -10,7 +11,7 @@ const { VISIBLE, loadReadyState, requireOrigin, fetchOrigin, checkBranchName } =
 async function fetchRemote(panel, cwd, remoteName = 'origin') {
   if (remoteName === 'origin') return fetchOrigin(panel, cwd);
   panel.progress(tr(`Получение данных с ${remoteName}…`, `Fetching from ${remoteName}…`));
-  await runGit(['fetch', remoteName, '--prune'], cwd, VISIBLE);
+  await runGit(await githubFetchArgs(panel, cwd, remoteName, ['fetch', remoteName, '--prune']), cwd, VISIBLE);
 }
 
 // The ↻ button: git fetch, so the panel shows what GitHub/remotes have now.

@@ -47,19 +47,21 @@ function gitAuthorEnv(identity) {
 
 // The identity plain `git commit` would use: local config first, then global.
 async function hasGitIdentity(cwd) {
-  const read = key => runGit(['config', '--get', key], cwd).catch(() => '');
-  return Boolean(await read('user.name')) && Boolean(await read('user.email'));
+  const { name, email } = await readGitIdentity(cwd);
+  return Boolean(name) && Boolean(email);
 }
 
 // The name and address plain `git commit` would use; '' for what is not set.
 async function readGitIdentity(cwd) {
   const read = key => runGit(['config', '--get', key], cwd).catch(() => '');
-  return { name: await read('user.name'), email: await read('user.email') };
+  const [name, email] = await Promise.all([read('user.name'), read('user.email')]);
+  return { name, email };
 }
 
 async function readLocalIdentity(cwd) {
   const read = key => runGit(['config', '--local', '--get', key], cwd).catch(() => '');
-  return { name: await read('user.name'), email: await read('user.email') };
+  const [name, email] = await Promise.all([read('user.name'), read('user.email')]);
+  return { name, email };
 }
 
 // Returns true when the repository config had to be changed.
@@ -72,7 +74,7 @@ async function writeLocalIdentity(cwd, identity) {
 }
 
 // Finds the person who commits in a repository root and remembers them
-// together with the owner of its origin for local work while signed out.
+// together with the owner of its origin for offline local work.
 class RepositoryIdentities {
   constructor(authentication, memory) {
     this.authentication = authentication;
@@ -107,9 +109,13 @@ class RepositoryIdentities {
     saved[root] = { login: identity.login, id: identity.id, name: identity.name, owner };
     const keys = Object.keys(saved);
     if (keys.length > MAX_REMEMBERED_REPOS) {
-      for (const oldRoot of keys) {
+      const candidates = keys.filter(oldRoot => oldRoot !== root);
+      const existsFlags = await Promise.all(
+        candidates.map(oldRoot => fs.promises.access(oldRoot).then(() => true, () => false)),
+      );
+      for (let i = 0; i < candidates.length; i++) {
         if (Object.keys(saved).length <= MAX_REMEMBERED_REPOS) break;
-        if (oldRoot !== root && !fs.existsSync(oldRoot)) delete saved[oldRoot];
+        if (!existsFlags[i]) delete saved[candidates[i]];
       }
       for (const oldRoot of Object.keys(saved)) {
         if (Object.keys(saved).length <= MAX_REMEMBERED_REPOS) break;
@@ -126,7 +132,31 @@ class RepositoryIdentities {
   async forRepository(root, remote, options) {
     const owner = parseGitHubRemote(remote)?.owner;
     if (!owner) return null;
-    const person = await this.currentAccount(options) || this.remembered(root, owner);
+    let person = null;
+    let lookupError = null;
+    try {
+      person = await this.currentAccount(options);
+    } catch (error) {
+      lookupError = error;
+    }
+    if (!person) {
+      const authState = this.authentication?.authState;
+      if (authState === 'signed-out' || authState === 'unauthorized') return null;
+      const saved = this.remembered(root, owner);
+      if (authState === 'offline') {
+        const activeUser = this.authentication?.activeCliUser || '';
+        if (saved && (!activeUser || sameLogin(activeUser, saved.login))) {
+          person = saved;
+        } else {
+          throw lookupError;
+        }
+      } else if (lookupError) {
+        throw lookupError;
+      } else {
+        // Legacy/plain authentication providers without authState.
+        person = saved;
+      }
+    }
     if (!person) return null;
     await this.remember(root, owner, person);
     return { ...person, source: sameLogin(person.login, owner) ? 'owner' : 'account' };

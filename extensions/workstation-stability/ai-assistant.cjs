@@ -101,12 +101,49 @@ function readPrivateEnvApiKey(options = {}) {
   return { apiKey: '', source: 'none' };
 }
 
+async function hasSymlinkComponentAsync(targetPath) {
+  let current = path.resolve(targetPath);
+  for (let depth = 0; depth < 6; depth++) {
+    try {
+      if ((await fs.promises.lstat(current)).isSymbolicLink()) return true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') return true;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return false;
+}
+
+async function readPrivateEnvApiKeyAsync(options = {}) {
+  const envObj = options.env !== undefined ? options.env : process.env;
+  if (envObj && typeof envObj === 'object') {
+    for (const key of ENV_KEY_NAMES) {
+      const value = normalizeSecretInput(envObj[key]);
+      if (value) return { apiKey: value, source: 'env' };
+    }
+  }
+  const envFile = options.envFile !== undefined ? options.envFile : defaultPrivateEnvFile();
+  if (!envFile || typeof envFile !== 'string') return { apiKey: '', source: 'none' };
+  try {
+    if (await hasSymlinkComponentAsync(envFile)) return { apiKey: '', source: 'none' };
+    const stat = await fs.promises.lstat(envFile);
+    if (!stat.isFile() || stat.size === 0 || stat.size > 8192) return { apiKey: '', source: 'none' };
+    const value = parseDotEnvKey(await fs.promises.readFile(envFile, 'utf8'));
+    if (value) return { apiKey: value, source: 'privateEnvFile' };
+  } catch {
+    // Ignore unreadable or missing private env files and fall back cleanly.
+  }
+  return { apiKey: '', source: 'none' };
+}
+
 async function resolveApiKey(context, options = {}) {
   const fromSecrets = context?.secrets?.get ? normalizeSecretInput(await context.secrets.get(SECRET_KEY)) : '';
   if (fromSecrets) {
     return { apiKey: fromSecrets, source: 'secretStorage' };
   }
-  return readPrivateEnvApiKey(options);
+  return readPrivateEnvApiKeyAsync(options);
 }
 
 function isExplicitlyDisabled(vscode) {
@@ -172,6 +209,17 @@ function readAiSettings(vscode) {
 
 function defaultHttpRequest(urlString, options) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishResolve = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const finishReject = error => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
     const parsed = new URL(urlString);
     const transport = parsed.protocol === 'http:' ? http : https;
     const req = transport.request(parsed, {
@@ -186,8 +234,9 @@ function defaultHttpRequest(urlString, options) {
         total += chunk.length;
         if (total <= limit) chunks.push(chunk);
       });
+      res.on('error', finishReject);
       res.on('end', () => {
-        resolve({
+        finishResolve({
           statusCode: res.statusCode || 0,
           body: Buffer.concat(chunks).toString('utf8'),
         });
@@ -196,7 +245,7 @@ function defaultHttpRequest(urlString, options) {
     req.on('timeout', () => {
       req.destroy(Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT' }));
     });
-    req.on('error', reject);
+    req.on('error', finishReject);
     if (options.body) req.write(options.body);
     req.end();
   });

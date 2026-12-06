@@ -388,9 +388,11 @@ test('Extension success requires actual CLI registration; a success message alon
   fs.writeFileSync(script, `#!${process.execPath}\nconst fs = require('node:fs');\nif (process.argv.includes('--list-extensions') && fs.existsSync(${JSON.stringify(registered)})) console.log('test.demo@1.0.0');\nelse if (process.argv.includes('--install-extension')) console.log('successfully installed');\n`);
   if (process.platform === 'win32') fs.writeFileSync(cli, `@chcp 65001>nul\r\n@"${process.execPath}" "${script}" %*\r\n`);
   else fs.chmodSync(cli, 0o755);
-  assert.equal(installExtension(cli, 'test.demo', { log: () => {} }).success, false);
+  const waits = [];
+  assert.equal(installExtension(cli, 'test.demo', { log: () => {}, sleep: ms => waits.push(ms) }).success, false);
+  assert.deepEqual(waits, [500, 500]);
   fs.writeFileSync(registered, 'registered');
-  assert.equal(installExtension(cli, 'test.demo', { log: () => {} }).success, true);
+  assert.equal(installExtension(cli, 'test.demo', { log: () => {}, sleep: ms => waits.push(ms) }).success, true);
 });
 
 function inventoryCli(t, responses) {
@@ -420,11 +422,13 @@ test('Extension inventory retries CLI errors and parses only registered extensio
     { output: 'temporary CLI failure', status: 1 },
     { output: '[warning] a.b@1.0.0\ncontact support@example.com\nWORKSTATION.calm-typescript@2.0.0\ntest.demo@1.0.0-beta.1', status: 0 },
   ]);
-  assert.deepEqual(getInstalledExtensions(fixture.cli, { strict: true }).map(({ id, version }) => ({ id, version })), [
+  const waits = [];
+  assert.deepEqual(getInstalledExtensions(fixture.cli, { strict: true, sleep: ms => waits.push(ms) }).map(({ id, version }) => ({ id, version })), [
     { id: 'workstation.calm-typescript', version: '2.0.0' },
     { id: 'test.demo', version: '1.0.0-beta.1' },
   ]);
   assert.equal(fixture.attempts(), 2);
+  assert.deepEqual(waits, [1000]);
 });
 
 test('A CLI that fails for a few seconds after the first IDE start is waited for, and a lasting failure keeps its own error text', t => {
@@ -450,16 +454,22 @@ test('A transient empty extension list is retried even when the CLI exits succes
     { output: '', status: 0 },
     { output: 'workstation.calm-typescript@2.0.0', status: 0 },
   ]);
-  assert.equal(getInstalledExtensions(fixture.cli, { strict: true })[0].id, 'workstation.calm-typescript');
+  const waits = [];
+  assert.equal(getInstalledExtensions(fixture.cli, { strict: true, sleep: ms => waits.push(ms) })[0].id, 'workstation.calm-typescript');
   assert.equal(fixture.attempts(), 2);
+  assert.deepEqual(waits, [500]);
 });
 
 test('Unusable extension output fails strict inventory after three attempts', t => {
   const fixture = inventoryCli(t, [{ output: '[warning] temporary CLI issue', status: 0 }]);
-  assert.throws(() => getInstalledExtensions(fixture.cli, { strict: true }), /failed after 3 attempts: CLI returned no extension inventory/);
+  const strictWaits = [];
+  assert.throws(() => getInstalledExtensions(fixture.cli, { strict: true, sleep: ms => strictWaits.push(ms) }), /failed after 3 attempts: CLI returned no extension inventory/);
   assert.equal(fixture.attempts(), 3);
-  assert.deepEqual(getInstalledExtensions(fixture.cli), []);
+  assert.deepEqual(strictWaits, [500, 500]);
+  const nonStrictWaits = [];
+  assert.deepEqual(getInstalledExtensions(fixture.cli, { sleep: ms => nonStrictWaits.push(ms) }), []);
   assert.equal(fixture.attempts(), 6);
+  assert.deepEqual(nonStrictWaits, [500, 500]);
   assert.throws(() => getInstalledExtensions(path.join(fixture.base, 'missing'), { strict: true }), /CLI unavailable/);
 });
 

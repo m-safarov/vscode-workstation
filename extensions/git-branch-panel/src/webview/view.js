@@ -732,6 +732,35 @@ function wireControls() {
   }));
 }
 
+let refreshInterval = null;
+let hostVisible = true;
+
+function isPanelVisible() {
+  if (!hostVisible) return false;
+  if (document.hidden === true) return false;
+  if (document.visibilityState && document.visibilityState !== 'visible') return false;
+  return true;
+}
+
+function stopRefreshTimer() {
+  if (refreshInterval !== null && typeof clearInterval === 'function') {
+    clearInterval(refreshInterval);
+  }
+  refreshInterval = null;
+}
+
+function syncRefreshTimer() {
+  if (isPanelVisible()) {
+    if (refreshInterval === null && typeof setInterval === 'function') {
+      refreshInterval = setInterval(() => {
+        if (!busy && isPanelVisible()) vscode.postMessage({ command: 'refresh', background: true });
+      }, REFRESH_INTERVAL_MS);
+    }
+  } else {
+    stopRefreshTimer();
+  }
+}
+
 window.addEventListener('message', event => {
   const message = event.data;
   if (message && message.type === 'state') applyState(message.state);
@@ -740,10 +769,13 @@ window.addEventListener('message', event => {
   if (message && message.type === 'account') showAccount(message);
   if (message && message.type === 'commitSuggestion') handleCommitSuggestionResponse(message);
   if (message && message.type === 'prResult') showPrResult(message.pr);
+  if (message && message.type === 'visibility') {
+    hostVisible = message.visible !== false;
+    syncRefreshTimer();
+  }
 });
 
+document.addEventListener('visibilitychange', syncRefreshTimer);
 wireControls();
 vscode.postMessage({ command: 'ready' });
-setInterval(() => {
-  if (!busy && document.visibilityState === 'visible') vscode.postMessage({ command: 'refresh', background: true });
-}, REFRESH_INTERVAL_MS);
+syncRefreshTimer();

@@ -86,14 +86,39 @@ const SEMANTIC_ROLES = {
 
 // Dark palettes keep their hues but lose the neon edge; light ones may be deeper.
 const MAX_CHROMA = { dark: 0.16, light: 0.19 };
-const lab = color => { const [L, C, H] = toOklch(color); return [L, C * Math.cos(H * Math.PI / 180), C * Math.sin(H * Math.PI / 180)]; };
-const distance = (a, b) => Math.hypot(...lab(a).map((value, index) => value - lab(b)[index]));
-const towardText = bg => luminance(bg) < 0.18 ? 1 : -1;
+const oklchCache = new Map();
+const luminanceCache = new Map();
+const labCache = new Map();
+const cachedOklch = color => {
+  let value = oklchCache.get(color);
+  if (!value) { value = toOklch(color); oklchCache.set(color, value); }
+  return value;
+};
+const cachedLuminance = color => {
+  let value = luminanceCache.get(color);
+  if (value === undefined) { value = luminance(color); luminanceCache.set(color, value); }
+  return value;
+};
+const lab = color => {
+  let value = labCache.get(color);
+  if (!value) {
+    const [L, C, H] = cachedOklch(color);
+    const rad = H * Math.PI / 180;
+    value = [L, C * Math.cos(rad), C * Math.sin(rad)];
+    labCache.set(color, value);
+  }
+  return value;
+};
+const distance = (a, b) => {
+  const la = lab(a), lb = lab(b);
+  return Math.hypot(la[0] - lb[0], la[1] - lb[1], la[2] - lb[2]);
+};
+const towardText = bg => cachedLuminance(bg) < 0.18 ? 1 : -1;
 
 // The same hue, moved in lightness (towards the text side), colourfulness and
 // hue, then kept readable on the background.
 function shade(color, bg, { lightness = 0, chroma = 1, hue = 0, min = 4.6, cap = 1 } = {}) {
-  const [L, C, H] = toOklch(color);
+  const [L, C, H] = cachedOklch(color);
   return syntaxInk(fromOklch(L + lightness * towardText(bg), Math.min(cap, C * chroma), H + hue), bg, color, min);
 }
 
@@ -103,8 +128,8 @@ function shade(color, bg, { lightness = 0, chroma = 1, hue = 0, min = 4.6, cap =
 // (Dark+ #9cdcfe) and dark blue on a light one (Light+ #001080), moved just far
 // enough in hue to stay apart from the palette's own colours.
 function nameColors(syntax, fg, bg, text) {
-  const plain = color => [fg, text].some(value => color.toLowerCase() === value.toLowerCase()) || toOklch(color)[1] < 0.035;
-  const dark = luminance(bg) < 0.18;
+  const plain = color => [fg, text].some(value => color.toLowerCase() === value.toLowerCase()) || cachedOklch(color)[1] < 0.035;
+  const dark = cachedLuminance(bg) < 0.18;
   const shown = ['keyword','func','type','string','number'].map(role => syntax[role]).concat(fg);
   const apart = color => Math.min(...shown.map(other => distance(color, other)));
   const recommended = () => {
@@ -122,27 +147,41 @@ function nameColors(syntax, fg, bg, text) {
 // Near white, sRGB holds little colour: a name tone lightened there turns
 // grey (Nord's pale names). The first tone that keeps real colour is used.
 function coloured(bg, tries, color) {
-  const tones = tries.map(change => shade(color, bg, change));
-  return tones.find(tone => toOklch(tone)[1] >= 0.04 && distance(tone, color) >= 0.035) || tones[0];
+  let first = null;
+  for (const change of tries) {
+    const tone = shade(color, bg, change);
+    if (first === null) first = tone;
+    if (cachedOklch(tone)[1] >= 0.04 && distance(tone, color) >= 0.035) return tone;
+  }
+  return first;
 }
 
 // Punctuation stays close to the text colour but is never a dull grey.
 function tinted(color, bg) {
-  const [, C] = toOklch(color);
+  const [, C] = cachedOklch(color);
   return shade(color, bg, { chroma: Math.max(1, 0.04 / Math.max(C, 0.001)) });
 }
 
 // A role that would read like one of `others` is moved apart: first in
 // lightness, then in hue, keeping its contrast.
+const MOVE_TRIES = (() => {
+  const list = [];
+  for (let step = 1; step <= 18; step++) list.push({ lightness: step * 0.01 }, { lightness: -step * 0.01 });
+  for (let step = 1; step <= 18; step++) list.push({ hue: step * 5 }, { hue: -step * 5 });
+  return list;
+})();
 function moveApart(roles, bg, role, others, min) {
   const clear = color => others.every(other => distance(color, roles[other]) >= min);
   if (clear(roles[role])) return;
-  const tries = [];
-  for (let step = 1; step <= 18; step++) tries.push({ lightness: step * 0.01 }, { lightness: -step * 0.01 });
-  for (let step = 1; step <= 18; step++) tries.push({ hue: step * 5 }, { hue: -step * 5 });
   const contrastFloor = role === 'comment' ? 5 : 4.6;
   // A tone that loses its colour near white is skipped, so no name turns grey.
-  roles[role] = tries.map(change => shade(roles[role], bg, { ...change, min: contrastFloor })).find(color => clear(color) && toOklch(color)[1] >= 0.035) || roles[role];
+  for (const change of MOVE_TRIES) {
+    const candidate = shade(roles[role], bg, { ...change, min: contrastFloor });
+    if (clear(candidate) && cachedOklch(candidate)[1] >= 0.035) {
+      roles[role] = candidate;
+      return;
+    }
+  }
 }
 
 // Key roles keep a visible distance; earlier roles keep their colour.
@@ -232,11 +271,17 @@ const semanticRules = (roles, fg) => Object.fromEntries(Object.entries(SEMANTIC_
 // nearest its hue, or a readable tone of that hue when the palette has none.
 const ANSI_HUES = { Red: 25, Green: 145, Yellow: 95, Blue: 255, Magenta: 330, Cyan: 200 };
 function ansiColors(roles, fg, surface, dark) {
-  const candidates = Object.values(roles).filter(color => toOklch(color)[1] >= 0.06);
+  const candidates = Object.values(roles)
+    .map(color => [color, cachedOklch(color)])
+    .filter(([, lch]) => lch[1] >= 0.06);
   const hueGap = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
   const pick = hue => {
-    const best = candidates.map(color => [color, hueGap(toOklch(color)[2], hue)]).sort((a, b) => a[1] - b[1])[0];
-    return readable(best && best[1] <= 35 ? best[0] : fromOklch(dark ? 0.78 : 0.5, 0.12, hue), surface, 4.5);
+    let bestColor = null, bestGap = Infinity;
+    for (const [color, lch] of candidates) {
+      const gap = hueGap(lch[2], hue);
+      if (gap < bestGap) { bestGap = gap; bestColor = color; }
+    }
+    return readable(bestColor && bestGap <= 35 ? bestColor : fromOklch(dark ? 0.78 : 0.5, 0.12, hue), surface, 4.5);
   };
   const colors = { Black: dark ? blend(surface, fg, 0.3) : fg, White: dark ? fg : blend(surface, fg, 0.3) };
   for (const [name, hue] of Object.entries(ANSI_HUES)) colors[name] = pick(hue);

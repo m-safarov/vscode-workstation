@@ -321,11 +321,11 @@ test('Startup and a new installer request automatically apply settings through t
   f.vscode.commands = { registerCommand(key, action) { commands.set(key, action); return { dispose() { commands.delete(key); } }; } };
   f.vscode.window.showWarningMessage = async () => assert.fail('No partial settings expected');
   f.vscode.window.showInformationMessage = async () => assert.fail('Russian is already active');
-  watchEditorProfile(f.vscode, f.context, { appendLine(line) { output.push(line); } }, { file: f.file });
+  watchEditorProfile(f.vscode, f.context, { appendLine(line) { output.push(line); } }, { file: f.file, debounceMs: 25 });
   t.after(() => { for (const disposable of f.context.subscriptions) disposable.dispose(); });
   async function waitForRequest() {
     const until = Date.now() + 5000;
-    while (f.state.editorProfileRequest !== f.plan.requestId && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
+    while (f.state.editorProfileRequest !== f.plan.requestId && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(f.state.editorProfileRequest, f.plan.requestId);
   }
   await waitForRequest();
@@ -348,21 +348,28 @@ test('A manual Apply issued while a check is running keeps its force (K4 regress
   const originalUpdate = f.context.globalState.update.bind(f.context.globalState);
   let hold;
   f.context.globalState.update = async (key, value) => {
-    if (key === 'editorProfileStatus' && hold) await hold.promise;
+    if (key === 'editorProfileStatus' && hold) {
+      hold.entered?.();
+      await hold.promise;
+    }
     return originalUpdate(key, value);
   };
-  watchEditorProfile(f.vscode, f.context, { appendLine() {}, show() {} }, { file: f.file });
+  watchEditorProfile(f.vscode, f.context, { appendLine() {}, show() {} }, { file: f.file, debounceMs: 25 });
   t.after(() => { for (const disposable of f.context.subscriptions) disposable.dispose(); });
-  await new Promise(resolve => setTimeout(resolve, 900));
+  const initialDeadline = Date.now() + 5000;
+  while (f.state.editorProfileRequest !== f.plan.requestId && Date.now() < initialDeadline) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.state.editorProfileRequest, f.plan.requestId, 'The initial check applied and recorded the request');
   f.values['editor.fontSize'] = 17;
-  hold = {}; hold.promise = new Promise(resolve => { hold.resolve = resolve; });
+  hold = {};
+  hold.promise = new Promise(resolve => { hold.resolve = resolve; });
+  const enteredHold = new Promise(resolve => { hold.entered = resolve; });
   changeHandler();
-  await new Promise(resolve => setTimeout(resolve, 700));
+  await enteredHold;
   const manual = commands.get('workstationStability.applySettings')();
   hold.resolve(); hold = null;
   await manual;
-  await new Promise(resolve => setTimeout(resolve, 900));
+  const rerunDeadline = Date.now() + 5000;
+  while (!f.updates.includes('editor.fontSize') && Date.now() < rerunDeadline) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.values['editor.fontSize'], f.plan.settings['editor.fontSize'], 'The forced rerun restored the managed value');
   assert.ok(f.updates.includes('editor.fontSize'), 'The forced rerun actually wrote the setting');
 });
@@ -376,9 +383,11 @@ test('Force-defaults command explains theme replacement and Cancel preserves per
   f.vscode.window.showWarningMessage = async (message, options) => {
     assert.match(message, /theme will be replaced/); assert.equal(options.modal, true); return choice;
   };
-  watchEditorProfile(f.vscode, f.context, { appendLine() {} }, { file: f.file });
+  watchEditorProfile(f.vscode, f.context, { appendLine() {} }, { file: f.file, debounceMs: 25 });
   t.after(() => f.context.subscriptions.forEach(item => item.dispose()));
-  await new Promise(resolve => setTimeout(resolve, 900));
+  const until = Date.now() + 5000;
+  while (f.state.editorProfileRequest !== f.plan.requestId && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(f.state.editorProfileRequest, f.plan.requestId);
   const before = JSON.stringify(f.values);
   assert.deepEqual(await commands.get('workstationStability.applySettings')(), { cancelled: true });
   assert.equal(JSON.stringify(f.values), before);
@@ -386,6 +395,133 @@ test('Force-defaults command explains theme replacement and Cancel preserves per
   assert.equal(f.values['workbench.colorTheme'], 'Aster One Dark Pro');
   assert.equal(f.values['editor.tokenColorCustomizations']['[Light+]'].comments, '#234567');
   assert.ok(f.values['editor.tokenColorCustomizations'].textMateRules.some(rule => JSON.stringify(rule) === JSON.stringify(personal)));
+});
+
+test('editorProfilePendingKeys retries unavailable settings once their extension registers via extensions.onDidChange', async t => {
+  const f = editorProfile(t, { values: { 'tailwindCSS.emmetCompletions': false } });
+  let tailwindRegistered = false;
+  const get = f.vscode.workspace.getConfiguration;
+  f.vscode.workspace.getConfiguration = (...args) => {
+    const configuration = get(...args);
+    const inspect = configuration.inspect;
+    configuration.inspect = key => key.startsWith('tailwindCSS.') && !tailwindRegistered ? { globalValue: f.values[key] } : inspect(key);
+    return configuration;
+  };
+  let onExtensionsChange;
+  f.vscode.extensions.onDidChange = handler => { onExtensionsChange = handler; return { dispose() {} }; };
+  f.vscode.commands = { registerCommand: () => ({ dispose() {} }) };
+  let statusWrites = 0;
+  const origUpdate = f.context.globalState.update.bind(f.context.globalState);
+  f.context.globalState.update = async (key, value) => {
+    if (key === 'editorProfileStatus') statusWrites++;
+    return origUpdate(key, value);
+  };
+
+  watchEditorProfile(f.vscode, f.context, { appendLine() {} }, { file: f.file, debounceMs: 20 });
+  t.after(() => f.context.subscriptions.forEach(item => item.dispose()));
+  const waitUntil = async predicate => {
+    const deadline = Date.now() + 5000;
+    while (!predicate() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(predicate(), 'Timed out waiting for expected profile state');
+  };
+
+  await waitUntil(() => f.state.editorProfileRequest === f.plan.requestId);
+  assert.ok(f.state.editorProfilePendingKeys?.keys?.includes('tailwindCSS.emmetCompletions'),
+    'Unavailable setting is persisted in editorProfilePendingKeys');
+  assert.equal(f.values['tailwindCSS.emmetCompletions'], false, 'Unavailable setting is not written before extension registers');
+
+  tailwindRegistered = true;
+  f.vscode.extensions.all = [{ packageJSON: { contributes: { configuration: { properties: {
+    'tailwindCSS.emmetCompletions': { type: 'boolean', default: false },
+  } } } } }];
+  onExtensionsChange();
+  await waitUntil(() => f.state.editorProfilePendingKeys === undefined);
+  assert.equal(f.values['tailwindCSS.emmetCompletions'], true,
+    'Pending key is applied automatically once its extension registers, even when previous value was non-default');
+  assert.equal(f.state.editorProfileStatus.unavailable.length, 0);
+
+  const writesBefore = statusWrites;
+  onExtensionsChange();
+  await new Promise(resolve => setTimeout(resolve, 70));
+  assert.equal(statusWrites, writesBefore, 'extensions.onDidChange is a no-op once no pending unavailable keys remain');
+});
+
+test('applyEditorProfile skips identical globalState.update writes on steady-state reruns', async t => {
+  const f = editorProfile(t);
+  const get = f.vscode.workspace.getConfiguration;
+  f.vscode.workspace.getConfiguration = (...args) => {
+    const configuration = get(...args);
+    const inspect = configuration.inspect;
+    configuration.inspect = key => key === 'tailwindCSS.emmetCompletions' ? { globalValue: undefined } : inspect(key);
+    return configuration;
+  };
+  const globalWrites = [];
+  const origUpdate = f.context.globalState.update.bind(f.context.globalState);
+  f.context.globalState.update = async (key, value) => {
+    globalWrites.push(key);
+    return origUpdate(key, value);
+  };
+
+  await applyEditorProfile(f.vscode, f.context, { file: f.file });
+  assert.ok(globalWrites.includes('editorProfilePreviousSettings'));
+  assert.ok(globalWrites.includes('editorProfilePendingKeys'));
+  assert.ok(globalWrites.includes('editorProfileStatus'));
+  assert.ok(globalWrites.includes('editorProfileRequest'));
+
+  globalWrites.length = 0;
+  await applyEditorProfile(f.vscode, f.context, { file: f.file });
+  assert.deepEqual(globalWrites, ['editorProfileStatus'],
+    'Second run updates only editorProfileStatus without rewriting request, previousSettings, or unchanged pendingKeys');
+
+  globalWrites.length = 0;
+  await applyEditorProfile(f.vscode, f.context, { file: f.file });
+  assert.deepEqual(globalWrites, [], 'Steady-state rerun performs zero redundant globalState.update writes');
+});
+
+test('watchEditorProfile coalesces rapid change events within debounceMs and blocks schedule() after dispose()', async t => {
+  const f = editorProfile(t);
+  let changeHandler, workspaceHandler, editorHandler;
+  f.vscode.commands = { registerCommand: () => ({ dispose() {} }) };
+  f.vscode.workspace.onDidChangeConfiguration = handler => { changeHandler = handler; return { dispose() {} }; };
+  f.vscode.workspace.onDidChangeWorkspaceFolders = handler => { workspaceHandler = handler; return { dispose() {} }; };
+  f.vscode.window.onDidChangeActiveTextEditor = handler => { editorHandler = handler; return { dispose() {} }; };
+
+  let applyCount = 0;
+  const origGetConfig = f.vscode.workspace.getConfiguration;
+  const origGetState = f.context.globalState.get.bind(f.context.globalState);
+  f.context.globalState.get = key => {
+    if (key === 'editorProfilePreviousSettings') applyCount++;
+    return origGetState(key);
+  };
+
+  watchEditorProfile(f.vscode, f.context, { appendLine() {} }, { file: f.file, debounceMs: 60 });
+  t.after(() => f.context.subscriptions.forEach(item => item.dispose()));
+  const waitUntil = async predicate => {
+    const deadline = Date.now() + 5000;
+    while (!predicate() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(predicate());
+  };
+  await waitUntil(() => f.state.editorProfileRequest === f.plan.requestId);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  const countAfterStartup = applyCount;
+
+  for (let i = 0; i < 5; i++) {
+    changeHandler({ affectsConfiguration: key => key === 'editor.tabSize' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  await new Promise(resolve => setTimeout(resolve, 140));
+  assert.equal(applyCount - countAfterStartup, 1, '5 rapid config events inside debounceMs coalesce into exactly 1 apply');
+
+  for (const disposable of f.context.subscriptions) disposable.dispose();
+  const countAfterDispose = applyCount;
+  let configReadsAfterDispose = 0;
+  f.vscode.workspace.getConfiguration = (...args) => { configReadsAfterDispose++; return origGetConfig(...args); };
+  changeHandler({ affectsConfiguration: () => true });
+  workspaceHandler();
+  editorHandler({ document: { uri: { toString: () => 'file:///after-dispose.ts' }, languageId: 'typescript' } });
+  await new Promise(resolve => setTimeout(resolve, 140));
+  assert.equal(applyCount, countAfterDispose, 'schedule() must not run apply() after dispose()');
+  assert.equal(configReadsAfterDispose, 0, 'disposed watcher performs zero configuration reads');
 });
 
 test('An unregistered optional setting is reported unavailable instead of being written or counted as configured', async t => {

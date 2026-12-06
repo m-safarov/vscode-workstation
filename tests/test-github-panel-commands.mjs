@@ -14,7 +14,7 @@ const { GithubPanelProvider, ACTIONS } = require(path.join(panelRoot, 'src/panel
 const { renderHtml } = require(path.join(panelRoot, 'src/webview-html.js'));
 const { configureGit } = require(path.join(panelRoot, 'src/git-runner.js'));
 const identity = require(path.join(panelRoot, 'src/identity.js'));
-const { GitHubCliSession, readCliToken } = require(path.join(panelRoot, 'src/github-cli.js'));
+const { GitHubCliSession, readCliToken, githubFetchArgs, readHostsSignature, readActiveCliUser } = require(path.join(panelRoot, 'src/github-cli.js'));
 
 const ACCOUNT = { id: '583231', label: 'octocat' };
 const NOREPLY = '583231+octocat@users.noreply.github.com';
@@ -643,4 +643,231 @@ test('Pull Request, Commit, Push, Pull and Scoped Delete actions exist cleanly w
     if (file !== 'src/npm-scripts.js') assert.doesNotMatch(source, /openExternal/, file);
   }
   for (const text of ['GitHub подключён', 'нет изменений', 'Автор:']) assert.equal(html.includes(text), false, text);
+});
+
+test('GitHubCliSession authState blocks stale remembered fallback on signed-out and 401 unauthorized', async () => {
+  const memory = memento();
+  let token = 'tok-valid';
+  let apiReply = { status: 200, data: { login: 'octocat', id: 583231, name: 'Octo Cat' } };
+  const session = new GitHubCliSession({
+    readToken: async () => token,
+    request: async () => apiReply,
+    readActiveUser: async () => 'octocat',
+  });
+  const identities = new identity.RepositoryIdentities(session, memory);
+  const remote = 'https://github.com/octocat/demo.git';
+
+  const initial = await identities.forRepository('C:/demo', remote, { fresh: true });
+  assert.equal(initial?.login, 'octocat');
+  assert.equal(session.authState, 'authenticated');
+  assert.equal(identities.remembered('C:/demo', 'octocat')?.login, 'octocat', 'repository author is remembered');
+
+  // Signed out (empty token) -> authState='signed-out', MUST NOT fall back to stale remembered identity
+  token = '';
+  session.invalidate();
+  const signedOut = await identities.forRepository('C:/demo', remote, { fresh: true });
+  assert.equal(session.authState, 'signed-out');
+  assert.equal(signedOut, null, 'signed-out state must never return stale remembered identity');
+
+  // Revoked / expired token (HTTP 401) -> authState='unauthorized', MUST NOT fall back to stale remembered identity
+  token = 'tok-revoked';
+  apiReply = { status: 401, data: { message: 'Bad credentials' } };
+  session.invalidate();
+  const unauthorized = await identities.forRepository('C:/demo', remote, { fresh: true });
+  assert.equal(session.authState, 'unauthorized');
+  assert.equal(unauthorized, null, '401 unauthorized state must never return stale remembered identity');
+});
+
+test('Offline fallback reuses remembered identity only when activeCliUser matches, and hosts.yml helpers read user and signature', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-hosts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(await readHostsSignature(dir), 'missing');
+  assert.equal(await readActiveCliUser(dir), '');
+
+  const hostsFile = path.join(dir, 'hosts.yml');
+  fs.writeFileSync(hostsFile, 'github.com:\n  git_protocol: https\n  user: octocat\n');
+  const sig1 = await readHostsSignature(dir);
+  assert.notEqual(sig1, 'missing');
+  assert.equal(await readActiveCliUser(dir), 'octocat');
+
+  fs.writeFileSync(hostsFile, 'github.com:\n  git_protocol: https\n  user: monalisa\n  extra: 1\n');
+  const sig2 = await readHostsSignature(dir);
+  assert.notEqual(sig2, sig1, 'changing hosts.yml updates its signature');
+  assert.equal(await readActiveCliUser(dir), 'monalisa');
+
+  const memory = memento();
+  let activeUser = 'octocat';
+  let token = 'tok-1';
+  let apiReply = { status: 200, data: { login: 'octocat', id: 583231, name: 'Octo Cat' } };
+  const session = new GitHubCliSession({
+    readToken: async () => token,
+    request: async () => apiReply,
+    readActiveUser: async () => activeUser,
+  });
+  const identities = new identity.RepositoryIdentities(session, memory);
+  const remote = 'https://github.com/octocat/demo.git';
+
+  assert.equal((await identities.forRepository('C:/demo', remote, { fresh: true }))?.login, 'octocat');
+
+  // New token while offline (HTTP 503 / network error) with matching activeCliUser -> falls back to remembered octocat
+  token = 'tok-offline-same-user';
+  apiReply = { status: 503, data: null };
+  activeUser = 'octocat';
+  session.invalidate();
+  const offlineMatched = await identities.forRepository('C:/demo', remote, { fresh: true });
+  assert.equal(session.authState, 'offline');
+  assert.equal(session.activeCliUser, 'octocat');
+  assert.equal(offlineMatched?.login, 'octocat', 'offline fallback is allowed when activeCliUser matches remembered login');
+
+  // Offline with a DIFFERENT activeCliUser -> refuses stale octocat fallback and surfaces error
+  token = 'tok-offline-switched-user';
+  activeUser = 'monalisa';
+  session.invalidate();
+  await assert.rejects(
+    () => identities.forRepository('C:/demo', remote, { fresh: true }),
+    /активный аккаунт GitHub CLI|active GitHub CLI account/,
+    'offline fallback must refuse remembered identity when activeCliUser belongs to another account',
+  );
+});
+
+test('githubFetchArgs pins HTTPS GitHub fetches to the active CLI account and leaves non-HTTPS/signed-out fetches untouched', async t => {
+  const repo = fakeRepository(t, {
+    replies: {
+      'remote get-url --all origin': ok('https://github.com/octocat/demo.git\n'),
+      'remote get-url --all gitlab': ok('https://gitlab.com/octocat/demo.git\n'),
+      'remote get-url --all ssh': ok('git@github.com:octocat/demo.git\n'),
+    },
+  });
+  const calls = withFakeGit(t, repo);
+  const panel = openPanel(repo);
+
+  const pinned = await githubFetchArgs(panel.provider, repo.root, 'origin', ['fetch', 'origin', '--prune']);
+  const joined = pinned.join(' ');
+  assert.ok(joined.includes('credential.https://github.com.helper='), 'clears ambient GitHub credential helpers');
+  assert.ok(joined.includes('auth git-credential'), 'pins fetch to gh auth git-credential');
+  assert.ok(joined.includes('credential.https://github.com.username=octocat'), 'pins fetch username to signed-in account');
+  assert.ok(joined.includes('http.https://github.com/.extraHeader='), 'clears ambient GitHub extraHeader');
+  assert.deepEqual(pinned.slice(-3), ['fetch', 'origin', '--prune']);
+
+  // Panel fetch command uses pinned credential args when origin is HTTPS github.com
+  await panel.send({ command: 'fetch' });
+  assert.ok(gitCommands(calls).some(cmd => cmd.includes('credential.https://github.com.username=octocat') && cmd.endsWith('fetch origin --prune')),
+    'panel fetch action invokes git with pinned GitHub credentials');
+
+  // Non-GitHub and SSH remotes pass through unmodified
+  assert.deepEqual(await githubFetchArgs(panel.provider, repo.root, 'gitlab', ['fetch', 'gitlab']), ['fetch', 'gitlab']);
+  assert.deepEqual(await githubFetchArgs(panel.provider, repo.root, 'ssh', ['fetch', 'ssh']), ['fetch', 'ssh']);
+
+  // Signed-out panel passes fetch args through unmodified
+  const signedOutPanel = openPanel(repo, { account: null });
+  assert.deepEqual(await githubFetchArgs(signedOutPanel.provider, repo.root, 'origin', ['fetch', 'origin']), ['fetch', 'origin']);
+});
+
+test('onWindowFocus guards against Alt-Tab refresh storms using hosts.yml signature, pendingAuthRefresh, and expired auth retries', async t => {
+  const repo = fakeRepository(t);
+  withFakeGit(t, repo);
+  let hostsSig = '100:1000';
+  let authState = 'authenticated';
+  let cacheExpired = false;
+  const auth = {
+    get authState() { return authState; },
+    isCacheExpired: () => cacheExpired,
+    invalidate() {},
+    async getSession() { return authState === 'authenticated' ? { account: ACCOUNT } : null; },
+  };
+  const vscode = {
+    env: { language: 'ru' },
+    window: { async showWarningMessage() {} },
+    workspace: { workspaceFolders: [{ uri: { fsPath: repo.root } }], textDocuments: [] },
+  };
+  const provider = new GithubPanelProvider(vscode, { globalState: memento() }, () => {}, {
+    authentication: auth,
+    readHostsSignature: async () => hostsSig,
+  });
+  t.after(() => provider.dispose());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(provider.lastHostsSignature, '100:1000');
+
+  let sessionChangedCalls = 0;
+  provider.onGitHubSessionsChanged = () => { sessionChangedCalls++; };
+
+  // 1. Repeated Alt-Tab focus with unchanged hosts.yml while authenticated -> zero refreshes
+  await provider.onWindowFocus();
+  await provider.onWindowFocus();
+  assert.equal(sessionChangedCalls, 0, 'unchanged hosts.yml while authenticated triggers zero session refreshes');
+
+  // 2. hosts.yml signature changes -> triggers refresh once and remembers new signature
+  hostsSig = '128:2000';
+  await provider.onWindowFocus();
+  assert.equal(sessionChangedCalls, 1, 'changed hosts.yml triggers onGitHubSessionsChanged');
+  await provider.onWindowFocus();
+  assert.equal(sessionChangedCalls, 1, 'subsequent focus with same new signature is skipped');
+
+  // 3. pendingAuthRefresh (set after signIn/switchAccount) triggers refresh once even with unchanged hosts.yml
+  provider.pendingAuthRefresh = true;
+  await provider.onWindowFocus();
+  assert.equal(sessionChangedCalls, 2);
+  assert.equal(provider.pendingAuthRefresh, false);
+
+  // 4. Signed-out / error state respects error-cache TTL before retrying on focus
+  authState = 'signed-out';
+  cacheExpired = false;
+  await provider.onWindowFocus();
+  assert.equal(sessionChangedCalls, 2, 'fresh negative cache does not spam refresh on focus');
+  cacheExpired = true;
+  await provider.onWindowFocus();
+  assert.equal(sessionChangedCalls, 3, 'expired signed-out cache retries on window focus');
+});
+
+test('GithubPanelProvider marks dirtyWhileHidden when hidden while a debounced refresh timer is pending', async t => {
+  const repo = fakeRepository(t);
+  const vscode = {
+    window: { async showWarningMessage() {} },
+    workspace: { workspaceFolders: [{ uri: { fsPath: repo.root } }], textDocuments: [] },
+  };
+  const provider = new GithubPanelProvider(vscode, { globalState: memento() }, () => {}, {
+    authentication: { getAuthState: () => 'authenticated', isCacheExpired: () => false, async getSession() { return { account: ACCOUNT }; } },
+    readHostsSignature: async () => '',
+  });
+  t.after(() => provider.dispose());
+
+  let onVisibility;
+  const view = {
+    visible: true,
+    webview: {
+      options: {},
+      html: '',
+      postMessage() {},
+      onDidReceiveMessage() { return { dispose() {} }; },
+    },
+    onDidChangeVisibility(cb) { onVisibility = cb; return { dispose() {} }; },
+    onDidDispose() { return { dispose() {} }; },
+  };
+  provider.resolveWebviewView(view);
+  provider.lastState = { cwd: repo.root, isRepo: true };
+  provider.lastStateAt = Date.now();
+
+  // 1. Schedule a debounced refresh via refresh() while visible, then hide before the timer fires
+  provider.refresh();
+  assert.ok(provider.refreshTimer, 'debounced refresh timer is pending');
+  view.visible = false;
+  onVisibility();
+  assert.equal(provider.refreshTimer, null, 'hiding panel clears pending refreshTimer');
+  assert.equal(provider.dirtyWhileHidden, true, 'canceling pending refreshTimer marks panel dirtyWhileHidden');
+
+  // 2. Reopen immediately within STATE_CACHE_TTL_MS -> must refresh once and clear dirtyWhileHidden
+  let refreshCount = 0;
+  provider.refresh = () => { refreshCount++; };
+  view.visible = true;
+  onVisibility();
+  assert.equal(refreshCount, 1, 'reopening panel after canceled pending timer immediately refreshes');
+  assert.equal(provider.dirtyWhileHidden, false);
+
+  // 3. Hiding when no timer is pending must NOT mark dirtyWhileHidden or force a refresh on quick reopen
+  view.visible = false;
+  onVisibility();
+  assert.equal(provider.dirtyWhileHidden, false);
+  view.visible = true;
+  onVisibility();
+  assert.equal(refreshCount, 1, 'reopening fresh clean panel within TTL does not trigger redundant refresh');
 });

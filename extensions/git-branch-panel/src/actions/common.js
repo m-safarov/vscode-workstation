@@ -2,6 +2,7 @@
 
 const { runGit } = require('../git-runner');
 const { collectState } = require('../git-state');
+const { githubFetchArgs } = require('../github-cli');
 const { PanelError } = require('../git-errors');
 const { tr } = require('../text');
 
@@ -31,7 +32,7 @@ function requireNoChanges(state) {
 
 async function fetchOrigin(panel, cwd) {
   panel.progress(tr('Получение данных из GitHub…', 'Fetching from GitHub…'));
-  await runGit(['fetch', 'origin', '--prune'], cwd, VISIBLE);
+  await runGit(await githubFetchArgs(panel, cwd, 'origin', ['fetch', 'origin', '--prune']), cwd, VISIBLE);
 }
 
 const SIMPLE_BRANCH_RE = /^[A-Za-z0-9](?:[A-Za-z0-9/_-]*[A-Za-z0-9])?$/;

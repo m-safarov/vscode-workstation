@@ -58,8 +58,13 @@ const ICONS = {
   switchAccount: '<svg class="icon-svg" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6" cy="5.2" r="2.3" stroke="currentColor" stroke-width="1.35"/><path d="M2 13.3c.6-2 2.1-3.1 4-3.1 1.4 0 2.6.6 3.4 1.7M10.5 4.2h3.5m0 0-1.4-1.4M14 4.2l-1.4 1.4M14 8.2h-3.5m0 0 1.4-1.4M10.5 8.2l1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
+const assetCache = new Map();
+
 function readAsset(name) {
-  return fs.readFileSync(path.join(__dirname, 'webview', name), 'utf8');
+  if (!assetCache.has(name)) {
+    assetCache.set(name, fs.readFileSync(path.join(__dirname, 'webview', name), 'utf8'));
+  }
+  return assetCache.get(name);
 }
 
 function block(id, title, open, content, extraHeader = '') {

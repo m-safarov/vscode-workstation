@@ -173,12 +173,19 @@ test('watchEditorProfile ignores unrelated config changes and reacts to managed 
     vscode,
     context,
     { appendLine() {} },
-    { file: profileFile },
+    { file: profileFile, debounceMs: 30 },
   );
   t.after(() => { for (const sub of context.subscriptions) sub.dispose(); });
 
-  // Wait for initial 600ms startup debounce to run and populate managedKeys
-  await new Promise(resolve => setTimeout(resolve, 750));
+  const waitUntil = async predicate => {
+    const deadline = Date.now() + 5000;
+    while (!predicate() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(predicate());
+  };
+
+  // Wait for initial startup debounce to run and populate managedKeys
+  await waitUntil(() => checkCount > 0);
+  await new Promise(resolve => setTimeout(resolve, 20));
   const afterStartup = checkCount;
   assert.ok(afterStartup > 0, 'startup check ran');
 
@@ -186,12 +193,12 @@ test('watchEditorProfile ignores unrelated config changes and reacts to managed 
   for (let i = 0; i < 5; i++) {
     configListener({ affectsConfiguration: key => key === 'unrelated.extension.option' });
   }
-  await new Promise(resolve => setTimeout(resolve, 700));
+  await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(checkCount, afterStartup, 'unrelated config events do not trigger profile rechecks');
 
   // Fire a managed key configuration change -> MUST trigger recheck
   configListener({ affectsConfiguration: key => key === 'editor.tabSize' });
-  await new Promise(resolve => setTimeout(resolve, 700));
+  await waitUntil(() => checkCount > afterStartup);
   assert.ok(checkCount > afterStartup, 'managed key change triggers profile recheck');
 });
 

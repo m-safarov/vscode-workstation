@@ -130,7 +130,7 @@ function openPanel(t, repo, window, extra = {}) {
     workspace: { workspaceFolders: [{ uri: { fsPath: repo } }], textDocuments: [],
       getConfiguration: () => ({ get: key => key === 'profiles.windows' ? { 'Git Bash': { path: BASH, args: ['--login', '-i'] } } : undefined }) },
   };
-  const terminal = new GitTerminal(vscode, 'git');
+  const terminal = new GitTerminal(vscode, 'git', extra.shellIntegrationWaitMs !== undefined ? { shellIntegrationWaitMs: extra.shellIntegrationWaitMs } : {});
   configureGit({ executable: 'git', log: message => logs.push(message), terminal: (args, cwd, timeout, authorEnv) => terminal.run(args, cwd, extra.timeout || timeout, authorEnv) });
   t.after(() => { configureGit({ terminal: null, log: () => {} }); terminal.dispose(); });
   const provider = new GithubPanelProvider(vscode, { globalState: memento() }, message => logs.push(message), {
@@ -274,7 +274,7 @@ test('Without shell integration git runs in the background, the command is logge
   const f = fixture(t);
   connectedRepository(f);
   fs.writeFileSync(path.join(f.repo, 'a.txt'), 'a\n');
-  const window = fakeWindow({ integration: false }), h = openPanel(t, f.repo, window);
+  const window = fakeWindow({ integration: false }), h = openPanel(t, f.repo, window, { shellIntegrationWaitMs: 40 });
   await h.send({ command: 'commit', message: 'background', files: ['a.txt'] });
   assert.deepEqual(errors(h), []);
   assert.equal(git(f.repo, 'log', '-1', '--format=%s %ae'), 'background ' + NOREPLY);

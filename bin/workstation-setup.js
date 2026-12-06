@@ -5,6 +5,7 @@ const { runInstaller } = require('../lib/installer');
 const { runDoctor } = require('../lib/doctor');
 const { createBackup, listBackups } = require('../lib/backup');
 const { getEnvironmentPaths } = require('../lib/paths');
+const { connectGitHubFirst } = require('../lib/github-auth');
 
 function parseArgs(args) {
   const result = {
@@ -15,6 +16,7 @@ function parseArgs(args) {
     cleanExtensions: false,
     skipAgentBrowser: false,
     skipFont: false,
+    skipGitHubConnect: false,
     quietCompletion: false,
     applyProfile: false,
     resetProfile: false,
@@ -45,6 +47,8 @@ function parseArgs(args) {
       result.skipAgentBrowser = true;
     } else if (arg === '--skip-font') {
       result.skipFont = true;
+    } else if (arg === '--skip-github-connect') {
+      result.skipGitHubConnect = true;
     } else if (arg === '--skip-permissions') {
       result.skipPermissions = true;
     } else if (arg === '--auto-approve') {
@@ -114,7 +118,7 @@ Options
   --reset-profile           Start with the managed settings and keybindings
   --clean-extensions        Archive earlier extensions during install
   --extension-profile NAME  full (default) or lite
-  --skip-extensions, --skip-font, --skip-agent-browser
+  --skip-extensions, --skip-font, --skip-agent-browser, --skip-github-connect
   --rules-only              Install the reusable instructions and guides only
   --home PATH               Target an isolated home for install, doctor or backup
   --name NAME               Display name used by the profile
@@ -246,6 +250,15 @@ function main() {
 
     case 'install': {
       try {
+        const log = opts.json ? () => {} : (opts.rulesOnly ? console.error : console.log);
+        const skipGitHub = opts.skipGitHubConnect || opts.dryRun || opts.previewUpdate || opts.rulesOnly
+          || Boolean(customRoots) || /^(?:1|true)$/i.test(process.env.CI || '')
+          || /^(?:1|true)$/i.test(process.env.WORKSTATION_SKIP_GITHUB_CONNECT || '')
+          || /^(?:1|true)$/i.test(process.env.WORKSTATION_GITHUB_CONNECTED || '');
+        if (!skipGitHub) {
+          const installEnv = getEnvironmentPaths(customRoots);
+          connectGitHubFirst(installEnv, { dryRun: opts.dryRun, log });
+        }
         const res = runInstaller({
           displayName: opts.displayName,
           previewUpdate: opts.previewUpdate,
@@ -262,7 +275,7 @@ function main() {
           home: opts.home,
           customRoots,
           quiet: opts.json,
-          log: opts.json ? () => {} : (opts.rulesOnly ? console.error : console.log),
+          log,
         });
         if (opts.rulesOnly || opts.json) console.log(JSON.stringify(res, null, 2));
         process.exitCode = res.success ? 0 : 1;

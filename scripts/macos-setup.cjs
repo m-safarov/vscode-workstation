@@ -11,11 +11,12 @@ const { readJsonFile } = require('../lib/jsonc');
 const settingsRules = require('../lib/profile-settings');
 const quiet = require('../lib/quiet-completion');
 const { migrateAppearance } = require('../lib/appearance-migration');
-const { updateMcpConfig, verifySourceIntegrity } = require('../lib/installer');
+const { updateMcpConfig, verifySourceIntegrity, acquireInstallLock } = require('../lib/installer');
 const { createBackup, restoreBackup } = require('../lib/backup');
 const owned = require('../lib/owned-files');
 const { typeScriptMemoryLimit } = require('../lib/system-resources');
 const { fullReset } = require('../lib/full-reset');
+const { connectGitHubFirst } = require('../lib/github-auth');
 
 const BASELINE_VERSION = '1.149.0';
 const AUTO_SAVE_KEYS = new Set(['editor.inlineSuggest.enabled', 'files.autoSave', 'files.autoSaveDelay']);
@@ -43,6 +44,7 @@ function parseArgs(argv) {
     else if (arg === '--no-launch') continue; // The VS Code profile is always written with the application closed.
     else if (arg === '--allow-other-version') options.allowOtherVersion = true;
     else if (arg === '--strict-version') options.strictVersion = true;
+    else if (arg === '--skip-github-connect') options.skipGitHubConnect = true;
     else throw new Error('Unknown option: ' + arg);
   }
   return options;
@@ -119,8 +121,14 @@ function run(options = {}) {
   if (tier === 'unverified') log('Configuring Stable VS Code ' + version + ' using the profile baseline for ' + BASELINE_VERSION + '.');
   if (!isolated) checkClosed(app);
 
+  if (!isolated && !options.skipGitHubConnect && !/^(?:1|true)$/i.test(process.env.CI || '')
+    && !/^(?:1|true)$/i.test(process.env.WORKSTATION_SKIP_GITHUB_CONNECT || '')) {
+    connectGitHubFirst(env, { log });
+  }
+
   const repo = options.repoRoot || path.resolve(__dirname, '..');
-  owned.validateSourcePayload(repo);
+  const collectedPlans = owned.collectPayload(repo, 'Разработчик');
+  owned.validateSourcePayload(repo, collectedPlans);
   verifySourceIntegrity(repo, env, [], { isolated: true, skipFont: true });
   const setupVersion = readJsonFile(path.join(repo, 'package.json')).version;
   const settingsPath = path.join(repo, 'config', 'settings.json');
@@ -158,11 +166,24 @@ function run(options = {}) {
     setupSettings[key] = structuredClone(migration.settings[key]);
   }
   const settings = settingsRules.mergeSettings(migration.settings, setupSettings, { userLanguageOverrides: false });
+  for (const arrayKey of ['workbench.settings.applyToAllProfiles', 'errorLens.enabledDiagnosticLevels']) {
+    if (Object.hasOwn(setupSettings, arrayKey) && Object.hasOwn(currentSettings, arrayKey) && Array.isArray(settings[arrayKey])) {
+      setupSettings[arrayKey] = structuredClone(settings[arrayKey]);
+    }
+  }
   const keybindings = settingsRules.mergeKeybindings(currentBindings, setupBindings);
   const argv = { ...setupArgv, ...currentArgv };
   const mcp = updateMcpConfig(currentMcp, mcpTemplate);
+  const starterMarker = path.join(env.userSettingsDir, 'globalStorage', 'workstation.aster-appearance', 'starter-studio-shown');
+  const starterAlreadyShown = exists(starterMarker);
+  const themeCustomized = typeof currentSettings['workbench.colorTheme'] === 'string'
+    && previousProfile?.settings?.['workbench.colorTheme'] !== undefined
+    && currentSettings['workbench.colorTheme'] !== previousProfile.settings['workbench.colorTheme'];
+  const versionUpgraded = Boolean(previousProfile?.setupVersion && previousProfile.setupVersion !== setupVersion);
+  const keepPendingOnboard = mode === '2' && previousProfile.onboardTheme === true
+    && !starterAlreadyShown && !themeCustomized && !versionUpgraded;
   const profile = { schema: 1, setupVersion, locale: typeof argv.locale === 'string' ? argv.locale : 'ru',
-    onboardTheme: mode === '1' || !before || previousProfile.onboardTheme === true, preserveExisting: false, settings: setupSettings };
+    onboardTheme: mode === '1' || !before || keepPendingOnboard, preserveExisting: false, settings: setupSettings };
   const { requestId, ...previousRequest } = previousProfile;
   const writes = [[env.settingsJson, jsonBytes(settings)], [env.keybindingsJson, jsonBytes(keybindings)], [env.argvJson, jsonBytes(argv)],
     [env.mcpJson, jsonBytes(mcp)], [globalFile, instructions], [optionsFile, jsonBytes({ schema: 1, extensionProfile: 'full', setupVersion })]];
@@ -173,14 +194,13 @@ function run(options = {}) {
   let resetBackup = null;
   let backup = null;
   const lock = owned.guard(env.backupsDir, '.macos-setup.lock');
-  fs.mkdirSync(env.backupsDir, { recursive: true, mode: 0o700 });
-  const descriptor = fs.openSync(lock, 'wx', 0o600);
+  const lease = acquireInstallLock(lock);
   try {
     if (mode === '1') {
       resetBackup = fullReset(env, { repoRoot: repo }).backup;
       log('Full reset backup: ' + resetBackup);
     }
-    const plan = owned.planPayload(env, repo, 'Разработчик');
+    const plan = owned.planPayload(env, repo, 'Разработчик', { plans: collectedPlans });
     if (mode === '2' && (plan.writes.length || plan.removals.length || writes.some(([file, content]) => changed(file, content)) || !exists(skillInventory))) {
       backup = createBackup(env, 'macos').backupDir;
     }
@@ -200,8 +220,7 @@ function run(options = {}) {
     if (resetBackup) throw new Error(error.message + ' The earlier profile is archived at ' + resetBackup);
     throw error;
   } finally {
-    fs.closeSync(descriptor);
-    fs.unlinkSync(lock);
+    lease.release();
   }
 }
 

@@ -1,9 +1,14 @@
-param([Parameter(Mandatory=$true)][string]$Stage)
+param([Parameter(Mandatory=$true)][string[]]$Stage)
 $ErrorActionPreference = 'Stop'
-$files = @(Get-ChildItem -LiteralPath $Stage -File -Filter 'Aster-*.ttf' | Sort-Object Name)
-if ($files.Count -lt 1 -or $files.Count -gt 20) { throw 'Invalid staged font set' }
+$files = @()
+foreach ($dir in $Stage) {
+  $files += @(Get-ChildItem -LiteralPath $dir -File -Filter 'Aster-*.ttf')
+}
+$files = @($files | Sort-Object Name)
+if ($files.Count -lt 1 -or $files.Count -gt 64) { throw 'Invalid staged font set' }
 Add-Type -AssemblyName System.Drawing
-Add-Type @'
+if (-not ('AsterFontNative' -as [type])) {
+  Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class AsterFontNative {
@@ -12,14 +17,17 @@ public static class AsterFontNative {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
 }
 '@
+}
 $target = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\Windows\Fonts'
 $registry = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+$registrySubKey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
 [IO.Directory]::CreateDirectory($target) | Out-Null
 # -Force on an existing registry key recreates it and drops every per-user font: create it only when missing.
 if (-not (Test-Path -LiteralPath $registry)) { New-Item -Path $registry | Out-Null }
 function Get-AsterFontRegistryValue([string]$Name) {
-  $entry = (Get-ItemProperty -LiteralPath $registry).PSObject.Properties[$Name]
-  if ($null -ne $entry) { $entry.Value }
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registrySubKey, $false)
+  if ($null -eq $key) { return $null }
+  try { $key.GetValue($Name) } finally { $key.Dispose() }
 }
 function Get-AsterFontHash([string]$File) {
   $stream = [IO.File]::OpenRead($File)

@@ -1,6 +1,6 @@
 # Workstation Commit AI Proxy (Cloudflare Workers / Vercel)
 
-Безопасный серверный прокси, который позволяет **всем пользователям** `antigravity-workstation` получать реальные AI-подсказки сообщений commit по `Tab` (`gemini-3.5-flash-lite`), пока ваш `GEMINI_API_KEY` остаётся **строго зашифрованным на сервере** (никогда не попадает в GitHub, `.vsix` или на компьютеры пользователей).
+Безопасный серверный прокси, который позволяет **всем пользователям** `vscode-workstation` получать реальные AI-подсказки сообщений commit по `Tab` (`gemini-3.5-flash-lite`), пока ваш `GEMINI_API_KEY` остаётся **строго зашифрованным на сервере** (никогда не попадает в GitHub, `.vsix` или на компьютеры пользователей).
 
 ## Встроенная защита ключа и квоты
 
@@ -32,7 +32,7 @@ https://workstation-commit-ai.<ваш-поддомен>.workers.dev/suggest
 2. В **Project Settings → Environment Variables** добавьте `GEMINI_API_KEY` (Secret) и при желании `GEMINI_MODEL=gemini-3.5-flash-lite`.
 3. После деплоя используйте URL `https://<ваш-проект>.vercel.app/suggest`.
 
-## Подключение к `antigravity-workstation`
+## Подключение к `vscode-workstation`
 
 - **Для себя / команды:** укажите URL в настройке IDE `workstationStability.ai.proxyUrl`.
 - **Для всех пользователей репозитория по умолчанию:** пропишите этот **публичный URL прокси** (не ключ!) в `DEFAULT_PROXY_URL` файла `extensions/workstation-stability/ai-assistant.cjs` и пересоберите `workstation-stability` (`npm run build:stability`).

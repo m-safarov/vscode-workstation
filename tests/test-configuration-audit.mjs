@@ -40,3 +40,40 @@ test('Source configuration has no invalid JSON or duplicate keys; neutral defaul
     ['config/mcp/active.template.json', '$["servers"]["chrome-devtools-mcp"]["env"]', 'object'],
   ]) assert.ok(report.empty.some(item => item.file === file && item.path === key && item.type === type), key);
 });
+
+test('v4.1.0 configuration ships Workspace Trust persistence, quiet Vitest/YAML defaults, crash-reporter opt-out, and untrustedWorkspaces support across all 4 local extensions', () => {
+  const settings = require('../config/settings.json');
+  const argv = require('../config/argv.json');
+  const catalog = require('../config/extensions.json');
+
+  assert.equal(settings['security.workspace.trust.enabled'], false);
+  assert.equal(settings['security.workspace.trust.startupPrompt'], 'never');
+  assert.equal(settings['security.workspace.trust.banner'], 'never');
+  assert.equal(settings['security.workspace.trust.emptyWindow'], true);
+  assert.equal(settings['security.workspace.trust.untrustedFiles'], 'open');
+
+  assert.equal(settings['vitest.configSearchPatternInclude'], '**/.vitest.vscode-explicit.config.{ts,js,mjs,cjs,cts,mts}');
+  for (const excluded of ['**/node_modules/**', '**/dist/**', '**/build/**', '**/out/**', '**/coverage/**', '**/.next/**', '**/.turbo/**', '**/.vercel/**']) {
+    assert.ok(settings['vitest.configSearchPatternExclude'].includes(excluded), 'vitest exclude includes ' + excluded);
+  }
+  assert.equal(settings['vitest.disableWorkspaceWarning'], true);
+  assert.equal(settings['vitest.logLevel'], 'info');
+  assert.equal(settings['redhat.telemetry.enabled'], false);
+
+  assert.equal(argv['enable-crash-reporter'], false);
+  assert.equal(argv.locale, 'ru');
+
+  const localExtensionDirs = [
+    ['workstation.aster-appearance', '../extensions/aster-appearance/package.json'],
+    ['workstation.calm-typescript', '../extensions/calm-typescript/package.json'],
+    ['workstation.git-branch-panel', '../extensions/git-branch-panel/package.json'],
+    ['workstation.stability-helper', '../extensions/workstation-stability/package.json'],
+  ];
+  for (const [id, pkgPath] of localExtensionDirs) {
+    const pkg = require(pkgPath);
+    assert.equal(pkg.capabilities?.untrustedWorkspaces?.supported, true, id + ' must declare capabilities.untrustedWorkspaces.supported === true');
+    const catalogEntry = catalog.find(item => item.id === id);
+    assert.ok(catalogEntry, id + ' present in config/extensions.json');
+    assert.equal(catalogEntry.version, pkg.version, id + ' version matches config/extensions.json');
+  }
+});

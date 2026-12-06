@@ -136,14 +136,14 @@ function createExtension(vscode, context) {
   }
 
   function pulseOnType(event) {
-    if (pulseTimers.size) clearAllPulses();
     if (!typingPulseEnabled) return;
-    if (event.reason !== undefined || !LANGUAGE_SET.has(event.document.languageId)) return;
-    if (event.contentChanges.length !== 1) return;
-    const change = event.contentChanges[0];
-    if (!change.text || change.text.length > 2 || /[\r\n]/.test(change.text)) return;
     const editor = window.activeTextEditor;
     if (!editor || editor.document !== event.document) return;
+    if (!LANGUAGE_SET.has(event.document.languageId)) return;
+    if (pulseTimers.size) clearAllPulses();
+    if (event.reason !== undefined || event.contentChanges.length !== 1) return;
+    const change = event.contentChanges[0];
+    if (!change.text || change.text.length > 2 || /[\r\n]/.test(change.text)) return;
     const start = event.document.positionAt(change.rangeOffset);
     const end = event.document.positionAt(change.rangeOffset + change.text.length);
     if (start.line !== end.line) return;
@@ -198,8 +198,9 @@ function createExtension(vscode, context) {
 
   async function applyFlat(group, changes, enabled) {
     const key = STORE_PREFIX + group;
-    const config = workspace.getConfiguration();
     const original = context.globalState.get(key);
+    if (!enabled && !original) return;
+    const config = workspace.getConfiguration();
     if (enabled) {
       let backupMissing = !original;
       if (!backupMissing) {
@@ -224,10 +225,14 @@ function createExtension(vscode, context) {
       }
     } else if (!enabled && original) {
       for (const [name, value] of Object.entries(changes)) {
-        if (equal(config.inspect(name)?.globalValue, value)) {
+        const currentValue = config.inspect(name)?.globalValue;
+        if (equal(currentValue, value)) {
           const before = original[name];
           if (!before) continue;
-          await config.update(name, before.hasValue ? before.value : undefined, vscode.ConfigurationTarget.Global);
+          const next = before.hasValue ? before.value : undefined;
+          if (!equal(currentValue, next)) {
+            await config.update(name, next, vscode.ConfigurationTarget.Global);
+          }
         }
       }
       await context.globalState.update(key, undefined);
@@ -241,14 +246,22 @@ function createExtension(vscode, context) {
     const config = workspace.getConfiguration();
     for (const language of LANGUAGES) {
       const name = `[${language}]`;
-      const current = { ...config.inspect(name)?.globalValue };
+      const existing = config.inspect(name)?.globalValue;
+      const current = { ...existing };
       const previous = original[name]?.value || {};
+      let changed = false;
       for (const [setting, quietValue] of Object.entries({ ...LEGACY_OVERRIDE, 'editor.renderValidationDecorations': 'off' })) {
         if (!equal(current[setting], quietValue)) continue;
         if (Object.prototype.hasOwnProperty.call(previous, setting)) current[setting] = previous[setting];
         else delete current[setting];
+        changed = true;
       }
-      await config.update(name, Object.keys(current).length ? current : undefined, vscode.ConfigurationTarget.Global);
+      if (changed) {
+        const next = Object.keys(current).length ? current : undefined;
+        if (!equal(existing, next)) {
+          await config.update(name, next, vscode.ConfigurationTarget.Global);
+        }
+      }
     }
     await context.globalState.update(key, undefined);
   }
@@ -257,17 +270,18 @@ function createExtension(vscode, context) {
     const lensKey = STORE_PREFIX + 'quietErrorLens';
     const lensPrevious = context.globalState.get(lensKey);
     if (!lensPrevious) return;
-    const config = workspace.getConfiguration();
     if (vscode.extensions.getExtension('usernamehw.errorlens')) {
+      const config = workspace.getConfiguration();
       const lensSettings = config.inspect('errorLens.excludeLanguages');
       if (lensSettings) {
         const current = Array.isArray(lensSettings.globalValue) ? lensSettings.globalValue : [];
         const prevList = Array.isArray(lensPrevious.value) ? lensPrevious.value : [];
         const added = LANGUAGES.filter(language => !prevList.includes(language));
         const after = current.filter(language => !added.includes(language));
-        await config.update('errorLens.excludeLanguages',
-          after.length || lensPrevious.hasValue ? after : undefined,
-          vscode.ConfigurationTarget.Global);
+        const next = after.length || lensPrevious.hasValue ? after : undefined;
+        if (!equal(lensSettings.globalValue, next)) {
+          await config.update('errorLens.excludeLanguages', next, vscode.ConfigurationTarget.Global);
+        }
       }
     }
     await context.globalState.update(lensKey, undefined);
@@ -275,8 +289,9 @@ function createExtension(vscode, context) {
 
   async function applyCalmColors(enabled) {
     const key = STORE_PREFIX + 'quietColors';
-    const config = workspace.getConfiguration();
     const original = context.globalState.get(key);
+    if (!enabled && !original) return;
+    const config = workspace.getConfiguration();
     const current = config.inspect(COLOR_CONTAINER)?.globalValue;
     const isObj = current && typeof current === 'object' && !Array.isArray(current);
     if (enabled) {
@@ -295,7 +310,7 @@ function createExtension(vscode, context) {
         }
         await context.globalState.update(key, backup);
       }
-      const latest = workspace.getConfiguration().inspect(COLOR_CONTAINER)?.globalValue;
+      const latest = backupMissing ? config.inspect(COLOR_CONTAINER)?.globalValue : current;
       const latestIsObj = latest && typeof latest === 'object' && !Array.isArray(latest);
       let needsUpdate = !latestIsObj;
       if (latestIsObj) {
@@ -308,7 +323,6 @@ function createExtension(vscode, context) {
       }
       return;
     }
-    if (!original) return;
     const base = isObj ? { ...current } : {};
     let changed = false;
     for (const [color, value] of Object.entries(QUIET_COLORS)) {
@@ -318,7 +332,12 @@ function createExtension(vscode, context) {
       else delete base[color];
       changed = true;
     }
-    if (changed) await config.update(COLOR_CONTAINER, Object.keys(base).length ? base : undefined, vscode.ConfigurationTarget.Global);
+    if (changed) {
+      const next = Object.keys(base).length ? base : undefined;
+      if (!equal(current, next)) {
+        await config.update(COLOR_CONTAINER, next, vscode.ConfigurationTarget.Global);
+      }
+    }
     await context.globalState.update(key, undefined);
   }
 

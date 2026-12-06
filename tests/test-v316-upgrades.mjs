@@ -772,13 +772,14 @@ test('v3.17.0 upgrades: Git Panel toolbar syncFromGitHub, fast fallback, smart b
     ThemeIcon: class {},
     window: fakeWin,
     workspace: { getConfiguration: () => ({ get: () => ({ 'Git Bash': { path: process.execPath, args: [] } }) }) },
-  }, 'git');
+  }, 'git', { shellIntegrationWaitMs: 60 });
   t.after(() => term.dispose());
   const firstStart = Date.now();
   const firstRes = await term.run(['status'], repoRoot, 5000);
   const firstMs = Date.now() - firstStart;
   assert.equal(firstRes, null);
   assert.equal(createCount, 1);
+  assert.ok(firstMs >= 45, `first shell-integration wait must honor shellIntegrationWaitMs (${firstMs}ms)`);
   assert.ok(firstMs < 2500, `first shell-integration wait should be bounded (${firstMs}ms)`);
   const secondStart = Date.now();
   const secondRes = await term.run(['status'], repoRoot, 5000);

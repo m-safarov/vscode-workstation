@@ -12,10 +12,25 @@ const MAX_UNTRACKED_FILES = 4;
 const MAX_UNTRACKED_BYTES = 32 * 1024;
 const MAX_UNTRACKED_LINES = 50;
 const SUGGEST_CACHE_LIMIT = 10;
+const AI_ERROR_COOLDOWN_MS = 30000;
+const AI_RATELIMIT_COOLDOWN_MS = 45000;
 const suggestCache = new Map();
+let aiCooldownByPanel = new WeakMap();
 
 function clearSuggestCache() {
   suggestCache.clear();
+  aiCooldownByPanel = new WeakMap();
+}
+
+function isAiOnCooldown(panel, now = Date.now()) {
+  if (!panel || typeof panel !== 'object') return false;
+  const until = aiCooldownByPanel.get(panel);
+  return typeof until === 'number' && now < until;
+}
+
+function setAiCooldown(panel, ms) {
+  if (!panel || typeof panel !== 'object') return;
+  aiCooldownByPanel.set(panel, Date.now() + ms);
 }
 
 function cacheSet(key, value) {
@@ -315,11 +330,11 @@ function buildStatusSummary(files, statusMap) {
   return parts.join(', ') || `${files.length} files`;
 }
 
-function deterministicSuggestion(files, diffText, statusMap = new Map()) {
+function deterministicSuggestion(files, diffText, statusMap = new Map(), precomputedAnalysis = null) {
   const safeFiles = files.filter(file => checkSecretFiles([file]).length === 0);
   if (!safeFiles.length) return '';
 
-  const analysis = analyzeDiff(safeFiles, diffText, statusMap);
+  const analysis = precomputedAnalysis || analyzeDiff(safeFiles, diffText, statusMap);
   const scope = inferScope(safeFiles);
   const withPrefix = (type, subject, customScope = scope) =>
     cleanCommitLine((customScope ? `${type}(${customScope}): ` : `${type}: `) + subject);
@@ -459,14 +474,14 @@ function deterministicSuggestion(files, diffText, statusMap = new Map()) {
   return withPrefix(type, `${verb} ${target}`);
 }
 
-function readUntrackedFilePreview(cwd, file) {
+async function readUntrackedFilePreview(cwd, file) {
   try {
     const full = path.resolve(cwd, file);
     const root = path.resolve(cwd);
     if (!full.startsWith(root + path.sep)) return '';
-    const stat = fs.lstatSync(full);
+    const stat = await fs.promises.lstat(full);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return '';
-    const raw = fs.readFileSync(full);
+    const raw = await fs.promises.readFile(full);
     if (raw.includes(0)) return ''; // skip binary files
     const lines = raw.toString('utf8').split(/\r?\n/).slice(0, MAX_UNTRACKED_LINES);
     return `diff --git a/${file} b/${file}\nnew file\n+++ b/${file}\n` + lines.map(l => '+' + l).join('\n');
@@ -493,7 +508,8 @@ async function readSafeDiffForFiles(cwd, files, statusMap = new Map()) {
     ...nonDeleted.filter(file => path.basename(file).startsWith('.')),
   ];
   const diffTargets = prioritized.filter(file => statusMap.get(file) !== '??').slice(0, MAX_DIFF_FILES);
-  const [staged, unstaged, recentCommits] = await Promise.all([
+  const untracked = prioritized.filter(file => statusMap.get(file) === '??').slice(0, MAX_UNTRACKED_FILES);
+  const [staged, unstaged, recentCommits, untrackedPreviews] = await Promise.all([
     diffTargets.length
       ? runGit(['--no-optional-locks', 'diff', '--cached', '--no-color', '-U1', '--', ...diffTargets], cwd).catch(() => '')
       : Promise.resolve(''),
@@ -501,14 +517,12 @@ async function readSafeDiffForFiles(cwd, files, statusMap = new Map()) {
       ? runGit(['--no-optional-locks', 'diff', '--no-color', '-U1', '--', ...diffTargets], cwd).catch(() => '')
       : Promise.resolve(''),
     readRecentCommits(cwd),
+    Promise.all(untracked.map(file => readUntrackedFilePreview(cwd, file))),
   ]);
   const chunks = [];
   if (staged) chunks.push(staged);
   if (unstaged) chunks.push(unstaged);
-
-  const untracked = prioritized.filter(file => statusMap.get(file) === '??').slice(0, MAX_UNTRACKED_FILES);
-  for (const file of untracked) {
-    const preview = readUntrackedFilePreview(cwd, file);
+  for (const preview of untrackedPreviews) {
     if (preview) chunks.push(preview);
   }
 
@@ -543,13 +557,15 @@ async function suggestCommitMessage(panel, cwd, state, requestedFiles, options =
     if (cached.source === 'ai') return cached;
   }
 
-  const fallback = deterministicSuggestion(safeFiles, diff, statusMap);
+  const localAnalysis = analyzeDiff(safeFiles, diff, statusMap);
+  const fallback = deterministicSuggestion(safeFiles, diff, statusMap, localAnalysis);
   if (typeof options.onLocalReady === 'function' && fallback) {
     try { options.onLocalReady({ suggestion: fallback, source: 'local', files: safeFiles }); } catch {}
   }
 
   // Optional local AI assistance via workstation-stability (secrets stay in IDE SecretStorage or private user .env).
-  if (panel?.vscode?.commands?.executeCommand) {
+  const onCooldown = !options.forceRefresh && isAiOnCooldown(panel);
+  if (!onCooldown && panel?.vscode?.commands?.executeCommand) {
     try {
       const sortedFiles = [
         ...safeFiles.filter(file => !path.basename(file).startsWith('.')),
@@ -558,7 +574,6 @@ async function suggestCommitMessage(panel, cwd, state, requestedFiles, options =
       const fileSummary = sortedFiles.slice(0, 20).map(file => `${statusMap.get(file) || 'M'} ${file}`).join('\n');
       const statusSummary = buildStatusSummary(safeFiles, statusMap);
       const areas = topAreas(safeFiles, 3);
-      const localAnalysis = analyzeDiff(safeFiles, diff, statusMap);
       const keySymbols = [...localAnalysis.trulyAddedSymbols, ...localAnalysis.hunkFunctions].slice(0, 6);
       const metaLines = [`Summary: ${statusSummary}`];
       if (areas.length) metaLines.push(`Areas: ${areas.join(', ')}`);
@@ -576,14 +591,19 @@ async function suggestCommitMessage(panel, cwd, state, requestedFiles, options =
         bypassCache: Boolean(options.forceRefresh),
       });
       if (aiResponse && aiResponse.ok && aiResponse.text) {
+        if (panel && typeof panel === 'object') aiCooldownByPanel.delete(panel);
         const line = cleanCommitLine(redactDiffText(aiResponse.text));
         if (line) {
           const result = { suggestion: line, source: 'ai', files: safeFiles };
           cacheSet(cacheKey, result);
           return result;
         }
+      } else if (aiResponse && aiResponse.ok === false) {
+        const isRateLimit = aiResponse.httpStatus === 429 || /rate|429/i.test(String(aiResponse.status || aiResponse.message || ''));
+        setAiCooldown(panel, isRateLimit ? AI_RATELIMIT_COOLDOWN_MS : AI_ERROR_COOLDOWN_MS);
       }
     } catch {
+      setAiCooldown(panel, AI_ERROR_COOLDOWN_MS);
       // Fall back cleanly to local diff-aware analyzer when stability AI is disabled/unavailable.
     }
   }

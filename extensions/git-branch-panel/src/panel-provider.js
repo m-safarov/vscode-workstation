@@ -4,10 +4,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { GitError, runGit } = require('./git-runner');
-const { collectState, parseGitHubRemote, readRepoMetaFast, readRemotes, usesGitHubIdentity } = require('./git-state');
+const { collectState, parseGitHubRemote, readRepoMetaFastAsync, readRemotes, usesGitHubIdentity } = require('./git-state');
 const { PanelError, explainError } = require('./git-errors');
 const { RepositoryIdentities, writeLocalIdentity, hasGitIdentity, readGitIdentity, isGitHubEmail } = require('./identity');
-const { GitHubCliSession, cliShellArgs } = require('./github-cli');
+const { GitHubCliSession, cliShellArgs, githubFetchArgs, readHostsSignature } = require('./github-cli');
 const { commandLine } = require('./shell');
 const { renderHtml } = require('./webview-html');
 const { setLanguage, tr } = require('./text');
@@ -22,20 +22,34 @@ const REFRESH_DELAY_MS = 300;
 const STATE_CACHE_TTL_MS = 10000;
 const HEAD_SCHEME = 'workstation-git-head';
 
+function parseSavedDefaultRepo(text) {
+  const data = JSON.parse(text);
+  const parsed = parseGitHubRemote(data?.url || '');
+  if (!parsed) return null;
+  const slug = `${parsed.owner}/${parsed.repository}`;
+  return {
+    slug,
+    url: `https://github.com/${slug}.git`,
+    webUrl: `https://github.com/${slug}`,
+  };
+}
+
 function readSavedDefaultRepo(userProfile = process.env.USERPROFILE || os.homedir()) {
   if (!userProfile) return null;
   try {
     const file = path.join(userProfile, '.vscode-workstation', 'config', 'workstation-setup', 'default-repo.json');
     if (!fs.existsSync(file)) return null;
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const parsed = parseGitHubRemote(data?.url || '');
-    if (!parsed) return null;
-    const slug = `${parsed.owner}/${parsed.repository}`;
-    return {
-      slug,
-      url: `https://github.com/${slug}.git`,
-      webUrl: `https://github.com/${slug}`,
-    };
+    return parseSavedDefaultRepo(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function readSavedDefaultRepoAsync(userProfile = process.env.USERPROFILE || os.homedir()) {
+  if (!userProfile) return null;
+  try {
+    const file = path.join(userProfile, '.vscode-workstation', 'config', 'workstation-setup', 'default-repo.json');
+    return parseSavedDefaultRepo(await fs.promises.readFile(file, 'utf8'));
   } catch {
     return null;
   }
@@ -58,12 +72,14 @@ async function openGithubTerminal(panel, args, followUp = []) {
 }
 
 async function signIn(panel) {
+  panel.pendingAuthRefresh = true;
   await openGithubTerminal(panel, ['auth', 'login', '-h', 'github.com', '-p', 'https', '-w', '--clipboard', '-s', 'repo,workflow,read:user,user:email'],
     ['auth', 'setup-git', '-h', 'github.com']);
   panel.notice('info', tr('Подтверди вход в браузере и вернись в VS Code.', 'Confirm GitHub sign-in in the browser and return to VS Code.'));
 }
 
 async function switchAccount(panel) {
+  panel.pendingAuthRefresh = true;
   await openGithubTerminal(panel, ['auth', 'switch', '-h', 'github.com']);
   panel.notice('info', tr('Выбери сохранённый аккаунт в терминале GitHub.', 'Choose a saved account in the GitHub terminal.'));
 }
@@ -106,6 +122,7 @@ class GithubPanelProvider {
     this.viewDisposables = [];
     this.busy = false;
     this.refreshTimer = null;
+    this.dirtyWhileHidden = false;
     this.idlePollTicks = 1;
     this.skipPollTicks = 0;
     this.collecting = null;
@@ -118,10 +135,20 @@ class GithubPanelProvider {
     this.lastStateAt = 0;
     this.lastGoodState = null;
     this.lastRefreshTiming = null;
+    this.lastHostsSignature = null;
+    this.pendingAuthRefresh = false;
+    this.readHostsSignature = options.readHostsSignature || readHostsSignature;
+    void this.readHostsSignature().then(sig => {
+      if (this.lastHostsSignature === null) this.lastHostsSignature = sig;
+    }).catch(() => {});
   }
 
   readSavedDefaultRepo() {
     return readSavedDefaultRepo();
+  }
+
+  readSavedDefaultRepoAsync() {
+    return readSavedDefaultRepoAsync();
   }
 
   async handleOpenDiff(message) {
@@ -147,7 +174,10 @@ class GithubPanelProvider {
       ? this.vscode.Uri.from({ scheme: HEAD_SCHEME, path: '/' + headPath, query })
       : this.vscode.Uri.parse(`${HEAD_SCHEME}:/${encodeURIComponent(headPath)}?${query}`);
     // Deleted files no longer exist on disk; open the HEAD snapshot directly instead of failing vscode.diff.
-    if (status.includes('D') || !fs.existsSync(fullPath)) {
+    const existsOnDisk = status.includes('D')
+      ? false
+      : await fs.promises.access(fullPath).then(() => true, () => false);
+    if (!existsOnDisk) {
       await this.vscode.commands.executeCommand('vscode.open', headUri);
       return;
     }
@@ -164,7 +194,22 @@ class GithubPanelProvider {
     view.webview.html = renderHtml();
     this.viewDisposables = [
       view.webview.onDidReceiveMessage(message => this.handleMessage(message)),
-      view.onDidChangeVisibility?.(() => { if (view.visible) this.refresh(); }),
+      view.onDidChangeVisibility?.(() => {
+        const visible = view.visible !== false;
+        this.post({ type: 'visibility', visible });
+        if (visible) {
+          if (this.dirtyWhileHidden || !this.lastState || (Date.now() - this.lastStateAt) >= STATE_CACHE_TTL_MS) {
+            this.dirtyWhileHidden = false;
+            this.refresh();
+          }
+        } else {
+          if (this.refreshTimer) {
+            clearTimeout(this.refreshTimer);
+            this.refreshTimer = null;
+            this.dirtyWhileHidden = true;
+          }
+        }
+      }),
       view.onDidDispose?.(() => { this.disposeView(); this.view = null; }),
     ].filter(item => item && typeof item.dispose === 'function');
   }
@@ -284,7 +329,11 @@ class GithubPanelProvider {
   }
 
   refresh() {
-    if (!this.view || this.view.visible === false) return;
+    if (!this.view || this.view.visible === false) {
+      this.dirtyWhileHidden = true;
+      return;
+    }
+    this.dirtyWhileHidden = false;
     this.resetIdlePolling();
     clearTimeout(this.refreshTimer);
     this.refreshTimer = setTimeout(() => {
@@ -312,7 +361,7 @@ class GithubPanelProvider {
       const remotes = await readRemotes(cwd).catch(() => []);
       if (remotes.length > 0) {
         this.progress(tr('Синхронизация с GitHub…', 'Syncing with GitHub…'));
-        await runGit(['fetch', '--all', '--prune'], cwd);
+        await runGit(await githubFetchArgs(this, cwd, remotes, ['fetch', '--all', '--prune']), cwd);
         this.notice('ok', tr('Обновлено из GitHub.', 'Synced with GitHub.'));
       } else {
         this.notice('clear');
@@ -364,7 +413,8 @@ class GithubPanelProvider {
       }
       state.busy = this.busy;
       if (!state.remote) {
-        const saved = this.readSavedDefaultRepo();
+        const saved = await this.readSavedDefaultRepoAsync();
+        if (gen !== this.stateGeneration || cwd !== this.workspaceRootOrNull()) return;
         if (saved) state.savedDefaultRepo = saved;
       }
       this.lastState = state;
@@ -525,8 +575,22 @@ class GithubPanelProvider {
   async syncWorkspaceIdentity() {
     const cwd = this.workspaceRootOrNull();
     if (!cwd) return;
-    const fast = readRepoMetaFast(cwd);
+    const fast = await readRepoMetaFastAsync(cwd);
     await this.syncIdentity(fast || await collectState(cwd));
+  }
+
+  async onWindowFocus() {
+    const signature = await this.readHostsSignature().catch(() => 'missing');
+    const hostsChanged = this.lastHostsSignature !== null && signature !== this.lastHostsSignature;
+    this.lastHostsSignature = signature;
+    const pending = this.pendingAuthRefresh;
+    this.pendingAuthRefresh = false;
+    const auth = this.identities?.authentication;
+    const needsRetry = (auth?.authState === 'signed-out' || auth?.authState === 'unauthorized' || auth?.authState === 'offline')
+      && (typeof auth?.isCacheExpired !== 'function' || auth.isCacheExpired());
+    if (hostsChanged || pending || needsRetry) {
+      this.onGitHubSessionsChanged();
+    }
   }
 
   onGitHubSessionsChanged() {
@@ -535,9 +599,10 @@ class GithubPanelProvider {
     this.gitAuthor = null;
     this.lastState = null;
     this.stateGeneration++;
+    void this.readHostsSignature().then(sig => { this.lastHostsSignature = sig; }).catch(() => {});
     this.syncWorkspaceIdentity().catch(error => this.log('Identity: ' + error.message));
     this.refresh();
   }
 }
 
-module.exports = { GithubPanelProvider, ACTIONS, readSavedDefaultRepo };
+module.exports = { GithubPanelProvider, ACTIONS, readSavedDefaultRepo, readSavedDefaultRepoAsync };

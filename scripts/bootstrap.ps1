@@ -173,7 +173,7 @@ function Invoke-Git([string]$Label, [string[]]$Arguments, [int]$Attempts = 1) {
     for ($attempt = 1; ; $attempt++) {
         $result = Invoke-Native $script:git $Arguments
         if ($result.Code -eq 0) { return $result.Text }
-        $isPermanent = $result.Text -match '(?i)does not appear to be a git repository|repository .* not found|authentication failed|could not read username|permission denied|pathspec .* did not match'
+        $isPermanent = $result.Text -match '(?i)not a git repository|does not appear to be a git repository|repository .* (?:not found|does not exist)|authentication failed|could not read username|permission denied|pathspec .* did not match|invalid refspec'
         if ($isPermanent -or $attempt -ge $Attempts) { throw "git $Label failed (exit $($result.Code)): $($result.Text)" }
         $delay = 2 * $attempt
         Write-Line ("  Retry $attempt/$Attempts (git ${Label}): $($result.Text) (waiting ${delay}s)") 'Yellow'
@@ -413,69 +413,99 @@ function Get-NodeTool {
     $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
     $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
     if (-not $nodeCommand -or -not $npmCommand) { return '' }
-    $runtime = (Invoke-Native $nodeCommand.Source @('-p', "parseInt(process.versions.node)+'/'+process.arch")).Text
-    if ($runtime -notmatch '^(\d+)/(\w+)$' -or [int]$Matches[1] -lt 24 -or $Matches[2] -cne $script:arch) { return '' }
+    # Check Node version/arch and bundled npm version in a single Node invocation; fall back to npm.cmd only if needed.
+    $probeCode = "const fs=require('fs'),p=require('path');let nv='';try{nv=JSON.parse(fs.readFileSync(p.join(p.dirname(process.execPath),'node_modules','npm','package.json'),'utf8')).version||''}catch{}process.stdout.write(parseInt(process.versions.node)+'/'+process.arch+'/'+nv)"
+    $runtime = (Invoke-Native $nodeCommand.Source @('-e', $probeCode)).Text
+    if ($runtime -notmatch '^(\d+)/(\w+)/(.*)$' -or [int]$Matches[1] -lt 24 -or $Matches[2] -cne $script:arch) { return '' }
+    $npmVer = $Matches[3]
+    if ($npmVer -match '^(\d+)\.' -and [int]$Matches[1] -ge 10) { return $nodeCommand.Source }
     if ((Invoke-Native $npmCommand.Source @('--version')).Text -notmatch '(?m)^(\d+)\.' -or [int]$Matches[1] -lt 10) { return '' }
     return $nodeCommand.Source
 }
 
 function Get-GitBash {
-    # Locate Git for Windows' bash.exe (never WSL System32\bash.exe).
+    # Locate Git for Windows' bash.exe (never WSL System32\bash.exe), checking fast O(1) paths before registry/drive scans.
     if ($env:GIT_BASH_PATH -and (Test-Path -LiteralPath $env:GIT_BASH_PATH -PathType Leaf)) { return $env:GIT_BASH_PATH }
-    $roots = New-Object Collections.Generic.List[string]
-    foreach ($command in @(Get-Command git-bash.exe -All -CommandType Application -ErrorAction SilentlyContinue)) {
-        if ($command -and $command.Source) { $roots.Add((Split-Path $command.Source -Parent)) }
+    $seen = @{}
+    function Test-GitRoot([string]$Root) {
+        if (-not $Root -or $seen.ContainsKey($Root)) { return '' }
+        $seen[$Root] = $true
+        foreach ($relative in 'bin\bash.exe', 'usr\bin\bash.exe') {
+            try {
+                $bash = Join-Path $Root $relative
+                if (Test-Path -LiteralPath $bash -PathType Leaf) { return $bash }
+            } catch { }
+        }
+        return ''
     }
-    foreach ($command in @(Get-Command git.exe -All -CommandType Application -ErrorAction SilentlyContinue)) {
-        if (-not $command -or -not $command.Source) { continue }
-        $dir = Split-Path $command.Source -Parent
+    function Test-GitAncestors([string]$StartDir) {
+        $dir = $StartDir
         for ($level = 0; $level -lt 4 -and $dir; $level++) {
-            $roots.Add($dir)
+            $hit = Test-GitRoot $dir
+            if ($hit) { return $hit }
             $parent = Split-Path $dir -Parent
             if (-not $parent -or $parent -eq $dir) { break }
             $dir = $parent
         }
-        $exec = Invoke-Native $command.Source @('--exec-path')
-        if ($exec.Code -eq 0 -and $exec.Text) {
-            $dir = ($exec.Text -split '\r?\n')[0].Trim() -replace '/', '\'
-            for ($level = 0; $level -lt 4 -and $dir; $level++) {
-                $roots.Add($dir)
-                $parent = Split-Path $dir -Parent
-                if (-not $parent -or $parent -eq $dir) { break }
-                $dir = $parent
-            }
+        return ''
+    }
+    # Tier 1: PATH git-bash.exe and git.exe ancestors (0 subprocesses, 0 registry reads).
+    foreach ($command in @(Get-Command git-bash.exe -All -CommandType Application -ErrorAction SilentlyContinue)) {
+        if ($command -and $command.Source) {
+            $hit = Test-GitRoot (Split-Path $command.Source -Parent)
+            if ($hit) { return $hit }
         }
     }
+    $gitCommands = @(Get-Command git.exe -All -CommandType Application -ErrorAction SilentlyContinue)
+    foreach ($command in $gitCommands) {
+        if (-not $command -or -not $command.Source) { continue }
+        $hit = Test-GitAncestors (Split-Path $command.Source -Parent)
+        if ($hit) { return $hit }
+    }
+    # Tier 2: standard Git for Windows install directories.
+    $localPrograms = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs' } else { '' }
+    foreach ($candidate in @($env:ProgramFiles, $env:ProgramW6432, ${env:ProgramFiles(x86)}, $localPrograms) | Where-Object { $_ }) {
+        $hit = Test-GitRoot (Join-Path $candidate 'Git')
+        if ($hit) { return $hit }
+    }
+    if ($env:USERPROFILE) {
+        $hit = Test-GitRoot (Join-Path $env:USERPROFILE 'scoop\apps\git\current')
+        if ($hit) { return $hit }
+    }
+    # Tier 3: git.exe --exec-path for shim launchers (Scoop/Choco/WinGet).
+    foreach ($command in $gitCommands) {
+        if (-not $command -or -not $command.Source) { continue }
+        $exec = Invoke-Native $command.Source @('--exec-path')
+        if ($exec.Code -eq 0 -and $exec.Text) {
+            $hit = Test-GitAncestors (($exec.Text -split '\r?\n')[0].Trim() -replace '/', '\')
+            if ($hit) { return $hit }
+        }
+    }
+    # Tier 4: O(1) GitForWindows registry keys.
     foreach ($key in 'HKLM:\SOFTWARE\GitForWindows', 'HKCU:\SOFTWARE\GitForWindows', 'HKLM:\SOFTWARE\WOW6432Node\GitForWindows') {
         $entry = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
-        if ($entry -and $entry.InstallPath) { $roots.Add(([string]$entry.InstallPath).Trim().Trim('"')) }
+        if ($entry -and $entry.InstallPath) {
+            $hit = Test-GitRoot (([string]$entry.InstallPath).Trim().Trim('"'))
+            if ($hit) { return $hit }
+        }
     }
+    # Tier 5: full Uninstall registry scan and fixed drives fallback.
     $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
     foreach ($entry in @(foreach ($hive in 'HKCU:\', 'HKLM:\') { Get-ItemProperty -Path ($uninstall | ForEach-Object { $hive + $_ }) -ErrorAction SilentlyContinue }) | Where-Object { $_.DisplayName -match '^Git($| )' }) {
         foreach ($value in @($entry.InstallLocation, $entry.DisplayIcon) | Where-Object { $_ }) {
             $location = ([string]$value -replace ',\s*-?\d+\s*$', '').Trim().Trim('"')
-            if ($location) { $roots.Add($(if ($location -match '\.exe$') { Split-Path $location -Parent } else { $location })) }
+            if ($location) {
+                $hit = Test-GitRoot $(if ($location -match '\.exe$') { Split-Path $location -Parent } else { $location })
+                if ($hit) { return $hit }
+            }
         }
     }
-    $localPrograms = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs' } else { '' }
-    foreach ($candidate in @($env:ProgramFiles, $env:ProgramW6432, ${env:ProgramFiles(x86)}, $localPrograms) | Where-Object { $_ }) {
-        $roots.Add((Join-Path $candidate 'Git'))
-    }
-    if ($env:USERPROFILE) { $roots.Add((Join-Path $env:USERPROFILE 'scoop\apps\git\current')) }
     foreach ($drive in [IO.DriveInfo]::GetDrives()) {
         if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady) { continue }
         $driveRoot = $drive.RootDirectory.FullName
-        foreach ($sub in 'Git', 'Programs\Git', 'Program Files\Git', 'Apps\Git') { $roots.Add((Join-Path $driveRoot $sub)) }
-    }
-    $seen = @{}
-    foreach ($root in $roots) {
-        if (-not $root -or $seen.ContainsKey($root)) { continue }
-        $seen[$root] = $true
-        foreach ($relative in 'bin\bash.exe', 'usr\bin\bash.exe') {
-            try {
-                $bash = Join-Path $root $relative
-                if (Test-Path -LiteralPath $bash -PathType Leaf) { return $bash }
-            } catch { }
+        foreach ($sub in 'Git', 'Programs\Git', 'Program Files\Git', 'Apps\Git') {
+            $hit = Test-GitRoot (Join-Path $driveRoot $sub)
+            if ($hit) { return $hit }
         }
     }
     return ''
@@ -559,40 +589,62 @@ function Get-IdeProduct([string]$Root) {
 }
 
 function Find-Ide {
-    $roots = New-Object Collections.Generic.List[string]
+    $seen = @{}
+    function Test-IdeCandidate([string]$Root) {
+        if (-not $Root -or $seen.ContainsKey($Root)) { return $null }
+        $seen[$Root] = $true
+        $productVersion = Get-IdeProduct $Root
+        if ($productVersion) { return [pscustomobject]@{ Root = $Root; Version = $productVersion } }
+        return $null
+    }
     if ($env:VSCODE_INSTALL_DIR) {
-        if ($env:VSCODE_INSTALL_DIR -match '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { $roots.Add($env:VSCODE_INSTALL_DIR) }
+        if ($env:VSCODE_INSTALL_DIR -match '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') {
+            return Test-IdeCandidate $env:VSCODE_INSTALL_DIR
+        }
+        return $null
     }
-    else {
-        foreach ($process in @(Get-IdeProcesses)) {
-            if ($process.Path) { $roots.Add((Split-Path $process.Path -Parent)) }
+    # Tier 1: running VS Code process.
+    foreach ($process in @(Get-IdeProcesses)) {
+        if ($process.Path) {
+            $found = Test-IdeCandidate (Split-Path $process.Path -Parent)
+            if ($found) { return $found }
         }
-        $keys = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-        $entries = @(foreach ($hive in 'HKCU:\', 'HKLM:\') { Get-ItemProperty -Path ($keys | ForEach-Object { $hive + $_ }) -ErrorAction SilentlyContinue })
-        foreach ($entry in $entries | Where-Object { $_.DisplayName -match '^(?:Microsoft )?Visual Studio Code(?:\s*\(User\))?$' }) {
-            foreach ($value in @($entry.InstallLocation, $entry.DisplayIcon) | Where-Object { $_ }) {
-                $path = ([string]$value -replace ',\s*-?\d+\s*$', '') -replace '^\s*"|"\s*$', ''
-                $roots.Add($(if ($path -match '\.exe$') { Split-Path $path -Parent } else { $path }))
-            }
-        }
-        foreach ($hive in 'HKCU:', 'HKLM:') {
-            $entry = Get-Item -LiteralPath "$hive\Software\Microsoft\Windows\CurrentVersion\App Paths\Code.exe" -ErrorAction SilentlyContinue
-            if ($entry -and $entry.GetValue('')) { $roots.Add((Split-Path ($entry.GetValue('')) -Parent)) }
-        }
-        foreach ($command in @(Get-Command code.cmd -CommandType Application -All -ErrorAction SilentlyContinue)) {
-            $roots.Add((Split-Path (Split-Path $command.Source -Parent) -Parent))
-        }
-        $parents = @((Join-Path $env:LOCALAPPDATA 'Programs'), $env:ProgramFiles, ${env:ProgramFiles(x86)})
-        foreach ($drive in [IO.DriveInfo]::GetDrives()) {
-            if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady) { continue }
-            $root = $drive.RootDirectory.FullName
-            $parents += @($root) + @('Programs', 'Program Files', 'Apps' | ForEach-Object { Join-Path $root $_ })
-        }
-        foreach ($parent in $parents | Where-Object { $_ }) { $roots.Add((Join-Path $parent 'Microsoft VS Code')) }
     }
-    foreach ($root in ($roots | Select-Object -Unique)) {
-        $productVersion = Get-IdeProduct $root
-        if ($productVersion) { return [pscustomobject]@{ Root = $root; Version = $productVersion } }
+    # Tier 2: O(1) App Paths registration (avoids scanning all Uninstall subkeys on standard installs).
+    foreach ($hive in 'HKCU:', 'HKLM:') {
+        $entry = Get-Item -LiteralPath "$hive\Software\Microsoft\Windows\CurrentVersion\App Paths\Code.exe" -ErrorAction SilentlyContinue
+        if ($entry -and $entry.GetValue('')) {
+            $found = Test-IdeCandidate (Split-Path ($entry.GetValue('')) -Parent)
+            if ($found) { return $found }
+        }
+    }
+    # Tier 3: Uninstall registry entries.
+    $keys = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $entries = @(foreach ($hive in 'HKCU:\', 'HKLM:\') { Get-ItemProperty -Path ($keys | ForEach-Object { $hive + $_ }) -ErrorAction SilentlyContinue })
+    foreach ($entry in $entries | Where-Object { $_.DisplayName -match '^(?:Microsoft )?Visual Studio Code(?:\s*\(User\))?$' }) {
+        foreach ($value in @($entry.InstallLocation, $entry.DisplayIcon) | Where-Object { $_ }) {
+            $path = ([string]$value -replace ',\s*-?\d+\s*$', '') -replace '^\s*"|"\s*$', ''
+            $found = Test-IdeCandidate $(if ($path -match '\.exe$') { Split-Path $path -Parent } else { $path })
+            if ($found) { return $found }
+        }
+    }
+    # Tier 4: PATH code.cmd and standard install directories.
+    foreach ($command in @(Get-Command code.cmd -CommandType Application -All -ErrorAction SilentlyContinue)) {
+        $found = Test-IdeCandidate (Split-Path (Split-Path $command.Source -Parent) -Parent)
+        if ($found) { return $found }
+    }
+    $parents = @((Join-Path $env:LOCALAPPDATA 'Programs'), $env:ProgramFiles, ${env:ProgramFiles(x86)})
+    foreach ($parent in $parents | Where-Object { $_ }) {
+        $found = Test-IdeCandidate (Join-Path $parent 'Microsoft VS Code')
+        if ($found) { return $found }
+    }
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady) { continue }
+        $root = $drive.RootDirectory.FullName
+        foreach ($parent in @($root) + @('Programs', 'Program Files', 'Apps' | ForEach-Object { Join-Path $root $_ })) {
+            $found = Test-IdeCandidate (Join-Path $parent 'Microsoft VS Code')
+            if ($found) { return $found }
+        }
     }
     return $null
 }
@@ -881,7 +933,14 @@ function Save-DefaultRepo([string]$RawInput) {
         webUrl = $parsed.webUrl
         savedAt = [DateTime]::UtcNow.ToString('o')
     }
-    [IO.File]::WriteAllText($file, ($payload | ConvertTo-Json), $utf8)
+    $temporary = Join-Path $dir ('.default-repo-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($temporary, ($payload | ConvertTo-Json), $utf8)
+        if ([IO.File]::Exists($file)) { [IO.File]::Replace($temporary, $file, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $file) }
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    }
     return $parsed
 }
 
@@ -921,15 +980,22 @@ function Parse-GitHubIdentityJson([string]$JsonText) {
     }
 }
 
-function Save-GitHubAccount([pscustomobject]$Identity) {
+function Save-GitHubAccount([pscustomobject]$Identity, [switch]$ManagedGitAuthor) {
     if (-not $Identity -or -not $Identity.login -or -not $Identity.id -or -not $Identity.email) { return $null }
     $dir = Join-Path $env:USERPROFILE '.vscode-workstation\config\workstation-setup'
     [IO.Directory]::CreateDirectory($dir) | Out-Null
     $file = Join-Path $dir 'github-account.json'
+    $current = $null
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         try { $current = [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { $current = $null }
-        if ($current.schema -eq 1 -and $current.source -eq 'gh-oauth' -and $current.login -ceq $Identity.login -and
-            $current.id -ceq $Identity.id -and $current.email -ceq $Identity.email) { return }
+        $sameManaged = $true
+        if ($ManagedGitAuthor) {
+            $curManaged = if ($current -and $current.PSObject.Properties['managedGitAuthor']) { $current.managedGitAuthor } else { $null }
+            $sameManaged = ($null -ne $curManaged -and $curManaged.login -ceq $Identity.login -and
+                $curManaged.name -ceq $Identity.name -and $curManaged.email -ceq $Identity.email)
+        }
+        if ($current -and $current.schema -eq 1 -and $current.source -eq 'gh-oauth' -and $current.login -ceq $Identity.login -and
+            $current.id -ceq $Identity.id -and $current.email -ceq $Identity.email -and $sameManaged) { return }
     }
     $payload = [ordered]@{
         schema = 1
@@ -939,38 +1005,79 @@ function Save-GitHubAccount([pscustomobject]$Identity) {
         source = 'gh-oauth'
         connectedAt = [DateTime]::UtcNow.ToString('o')
     }
+    if ($ManagedGitAuthor) {
+        $payload['managedGitAuthor'] = [ordered]@{
+            login = [string]$Identity.login
+            name = [string]$Identity.name
+            email = [string]$Identity.email
+        }
+    } elseif ($current -and $current.PSObject.Properties['managedGitAuthor'] -and $current.managedGitAuthor -and $current.login -ceq $Identity.login) {
+        $payload['managedGitAuthor'] = $current.managedGitAuthor
+    }
     $temporary = Join-Path $dir ('.github-account-' + [guid]::NewGuid().ToString('N') + '.tmp')
     try {
-        [IO.File]::WriteAllText($temporary, ($payload | ConvertTo-Json), $utf8)
+        [IO.File]::WriteAllText($temporary, ($payload | ConvertTo-Json -Depth 4), $utf8)
         if ([IO.File]::Exists($file)) { [IO.File]::Replace($temporary, $file, [NullString]::Value) }
         else { [IO.File]::Move($temporary, $file) }
-    } finally { [IO.File]::Delete($temporary) }
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    }
 }
 
 function Set-GitHubDefaultAuthor([pscustomobject]$Identity) {
     $name = Invoke-NativeStdout $script:git @('config', '--global', '--get', 'user.name')
     $email = Invoke-NativeStdout $script:git @('config', '--global', '--get', 'user.email')
     if ($name.Code -notin @(0, 1) -or $email.Code -notin @(0, 1)) { throw 'Git could not read the global author settings.' }
-    if (($name.Text -and $name.Text -notin @($Identity.login, $Identity.name)) -or
-        ($email.Text -and $email.Text -ne $Identity.email)) {
+    $previous = $null
+    if ($env:USERPROFILE) {
+        $accountFile = Join-Path $env:USERPROFILE '.vscode-workstation\config\workstation-setup\github-account.json'
+        if (Test-Path -LiteralPath $accountFile -PathType Leaf) {
+            try { $previous = [IO.File]::ReadAllText($accountFile) | ConvertFrom-Json } catch { $previous = $null }
+        }
+    }
+    $prevManaged = if ($previous -and $previous.PSObject.Properties['managedGitAuthor']) { $previous.managedGitAuthor } else { $null }
+    $knownLogins = @(@($Identity.login, $(if ($previous) { $previous.login }), $(if ($prevManaged) { $prevManaged.login })) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    $knownNames = @(@($Identity.name, $(if ($prevManaged) { $prevManaged.name })) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $knownEmails = @(@($Identity.email, $(if ($previous) { $previous.email }), $(if ($prevManaged) { $prevManaged.email })) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    $emailIsNoreply = $false
+    $noreplyLogin = ''
+    if ($email.Text -match '^\d+\+([A-Za-z0-9-]+)@users\.noreply\.github\.com$') {
+        $emailIsNoreply = $true
+        $noreplyLogin = $Matches[1]
+    }
+    $emailMatchesPrevious = $emailIsNoreply -and $previous -and $previous.email -and ($email.Text -ieq [string]$previous.email)
+    $emailOwned = (-not $email.Text) -or ($knownEmails -contains $email.Text.ToLowerInvariant()) -or $emailIsNoreply
+    $nameOwned = (-not $name.Text) -or ($knownNames -contains $name.Text) -or ($knownLogins -contains $name.Text.ToLowerInvariant()) -or ($emailIsNoreply -and $name.Text -ieq $noreplyLogin) -or $emailMatchesPrevious
+    # Preserve a deliberately configured custom name+email pair; update managed/noreply accounts and fill missing half-configured fields.
+    if ($name.Text -and $email.Text -and (-not $nameOwned -or -not $emailOwned)) {
+        $script:managedGitAuthor = $false
         Write-Line '  Existing global Git author kept. Git Branch Panel uses the verified GitHub CLI account.'
         return
     }
-    if (-not $email.Text) {
+    $emailUpdated = $false
+    $previousEmail = $email.Text
+    if ((-not $email.Text) -or ($emailOwned -and ($email.Text -cne $Identity.email))) {
         $saved = Invoke-Native $script:git @('config', '--global', '--', 'user.email', $Identity.email)
         if ($saved.Code -ne 0) { throw 'Git could not save the GitHub author email.' }
+        $emailUpdated = $true
     }
-    if ($name.Text -cne $Identity.name) {
+    if ((-not $name.Text) -or ($nameOwned -and ($name.Text -cne $Identity.name))) {
         $saved = Invoke-Native $script:git @('config', '--global', '--', 'user.name', $Identity.name)
         if ($saved.Code -ne 0) {
-            if (-not $email.Text) {
-                $currentEmail = Invoke-NativeStdout $script:git @('config', '--global', '--get', 'user.email')
-                if ($currentEmail.Text -ceq $Identity.email) { $null = Invoke-Native $script:git @('config', '--global', '--unset', 'user.email', [regex]::Escape($Identity.email)) }
+            if ($emailUpdated) {
+                if (-not $previousEmail) {
+                    $currentEmail = Invoke-NativeStdout $script:git @('config', '--global', '--get', 'user.email')
+                    if ($currentEmail.Text -ceq $Identity.email) { $null = Invoke-Native $script:git @('config', '--global', '--unset', 'user.email', [regex]::Escape($Identity.email)) }
+                } else {
+                    $null = Invoke-Native $script:git @('config', '--global', '--', 'user.email', $previousEmail)
+                }
             }
             throw 'Git could not save the GitHub author name.'
         }
     }
-    Write-Ok "Terminal Git author: $($Identity.name) (@$($Identity.login))."
+    $effectiveName = if ((-not $name.Text) -or $nameOwned) { $Identity.name } else { $name.Text }
+    $script:managedGitAuthor = [bool]($nameOwned -and $emailOwned)
+    Write-Ok "Terminal Git author: $effectiveName (@$($Identity.login))."
 }
 
 function Connect-GitHubOnce {
@@ -985,7 +1092,7 @@ function Connect-GitHubOnce {
     try {
         Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN, Env:GH_DEBUG -ErrorAction SilentlyContinue
         $env:GH_PROMPT_DISABLED = '1'
-        $env:Path = (Split-Path $script:git -Parent) + ';' + $env:Path
+        if ($script:git) { $env:Path = (Split-Path $script:git -Parent) + ';' + $env:Path }
         $userArgs = @('api', '--hostname', 'github.com', 'user')
         $identity = Parse-GitHubIdentityJson (Invoke-NativeStdout $gh $userArgs).Text
         if (-not $identity) {
@@ -996,11 +1103,35 @@ function Connect-GitHubOnce {
             $savedPreference = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {
+                Remove-Item Env:GH_PROMPT_DISABLED -ErrorAction SilentlyContinue
                 & $gh auth login --hostname github.com --git-protocol https --web --clipboard --scopes 'repo,workflow,read:user,user:email' | Out-Host
                 if ($LASTEXITCODE -ne 0) { throw 'GitHub sign-in was not completed.' }
-            } finally { $ErrorActionPreference = $savedPreference }
+            } finally {
+                $env:GH_PROMPT_DISABLED = '1'
+                $ErrorActionPreference = $savedPreference
+            }
             $identity = Parse-GitHubIdentityJson (Invoke-NativeStdout $gh $userArgs).Text
             if (-not $identity) { throw 'GitHub sign-in was completed, but GitHub did not return a valid account.' }
+        } elseif (Test-InteractiveHost) {
+            $status = Invoke-Native $gh @('auth', 'status', '--active', '--hostname', 'github.com')
+            $statusText = if ($status -and $status.PSObject.Properties['Text'] -and $status.Text) { [string]$status.Text } else { '' }
+            if ($statusText -match '(?im)Token scopes:\s*([^\r\n]+)') {
+                $haveScopes = @($Matches[1] -split '[, ]+' | ForEach-Object { $_.Trim().Trim("'", '"').ToLowerInvariant() } | Where-Object { $_ })
+                $missingScopes = @('repo', 'workflow', 'read:user', 'user:email' | Where-Object { $haveScopes -notcontains $_ })
+                if ($missingScopes.Count -gt 0) {
+                    Write-Line ("  GitHub token is missing scopes ($($missingScopes -join ', ')); refreshing authorization in browser...") 'Yellow'
+                    $savedPreference = $ErrorActionPreference
+                    $ErrorActionPreference = 'Continue'
+                    try {
+                        Remove-Item Env:GH_PROMPT_DISABLED -ErrorAction SilentlyContinue
+                        & $gh auth refresh --hostname github.com --scopes 'repo,workflow,read:user,user:email' | Out-Host
+                        if ($LASTEXITCODE -ne 0) { throw 'GitHub scope refresh was not completed.' }
+                    } finally {
+                        $env:GH_PROMPT_DISABLED = '1'
+                        $ErrorActionPreference = $savedPreference
+                    }
+                }
+            }
         }
         $helper = Invoke-Native $gh @('auth', 'setup-git', '--hostname', 'github.com')
         if ($helper.Code -ne 0) { throw "GitHub CLI could not set the HTTPS credential helper (exit $($helper.Code))." }
@@ -1209,6 +1340,23 @@ function Invoke-Bootstrap {
         if (-not (Test-Ide $ide)) { return 4 }
         $editorReady = $true
     }
+    $connectedGitHub = $null
+    $gitAuthorSynced = $false
+    $script:managedGitAuthor = $false
+    $publicSource = -not ($LocalSource -or $SourceUrl -or $ArchiveUrl)
+    $shouldConnectGitHub = (-not $DryRun) -and (-not $PreviewChanges) -and (-not $SkipGitHubConnect) -and
+        ($env:CI -notmatch '^(?:1|true)$') -and ($publicSource -or (-not $ResultFile -and (Test-InteractiveHost)))
+    $earlyGit = if ($shouldConnectGitHub -and -not $Reentry) { Get-GitExecutable (Get-GitBash) } else { '' }
+    if ($shouldConnectGitHub -and -not $Reentry -and (Find-GitHubCli) -and $earlyGit) {
+        $script:git = $earlyGit
+        try { $connectedGitHub = Connect-GitHubOnce }
+        catch { throw "GitHub connection failed before setup. $($_.Exception.Message)" }
+        if ($connectedGitHub) {
+            Set-GitHubDefaultAuthor $connectedGitHub
+            Save-GitHubAccount $connectedGitHub -ManagedGitAuthor:$script:managedGitAuthor
+            $gitAuthorSynced = $true
+        }
+    }
 
     Write-Step 2 'Prepare Node.js, Git, GitHub and VS Code'
     Update-SessionPath
@@ -1250,12 +1398,29 @@ function Invoke-Bootstrap {
     }
     $script:cacheBase = $base
     $script:lock = Lock-Cache $base
-    $connectedGitHub = $null
-    $publicSource = -not ($LocalSource -or $SourceUrl -or $ArchiveUrl)
-    if (-not $PreviewChanges -and -not $SkipGitHubConnect -and $env:CI -notmatch '^(?:1|true)$' -and
-        ($publicSource -or (-not $ResultFile -and (Test-InteractiveHost)))) {
-        try { $connectedGitHub = Connect-GitHubOnce }
-        catch { throw "GitHub connection failed before setup. $($_.Exception.Message)" }
+    if ($shouldConnectGitHub) {
+        if ($Reentry -and $env:WORKSTATION_GITHUB_CONNECTED -eq '1') {
+            $savedAccountFile = Join-Path $env:USERPROFILE '.vscode-workstation\config\workstation-setup\github-account.json'
+            if (Test-Path -LiteralPath $savedAccountFile -PathType Leaf) {
+                try {
+                    $savedObj = [IO.File]::ReadAllText($savedAccountFile) | ConvertFrom-Json
+                    if ($savedObj -and $savedObj.login -and $savedObj.id -and $savedObj.email) {
+                        $savedName = if ($savedObj.PSObject.Properties['managedGitAuthor'] -and $savedObj.managedGitAuthor -and $savedObj.managedGitAuthor.name) { [string]$savedObj.managedGitAuthor.name } else { [string]$savedObj.login }
+                        $connectedGitHub = [pscustomobject]@{ login = [string]$savedObj.login; id = [string]$savedObj.id; name = $savedName; email = [string]$savedObj.email }
+                        $gitAuthorSynced = $true
+                    }
+                } catch { }
+            }
+        }
+        if (-not $connectedGitHub) {
+            try { $connectedGitHub = Connect-GitHubOnce }
+            catch { throw "GitHub connection failed before setup. $($_.Exception.Message)" }
+        }
+        if ($connectedGitHub -and -not $gitAuthorSynced) {
+            Set-GitHubDefaultAuthor $connectedGitHub
+            Save-GitHubAccount $connectedGitHub -ManagedGitAuthor:$script:managedGitAuthor
+            $gitAuthorSynced = $true
+        }
     }
     if (-not $editorReady -and -not (Test-Ide $ide)) { return 4 }
 
@@ -1276,8 +1441,17 @@ function Invoke-Bootstrap {
         $forward = @{} + $script:launchParameters
         $forward['Reentry'] = $true
         if ($script:commit -match '^[0-9a-f]{40}$') { $forward['PinnedCommit'] = $script:commit }
-        & $fresh @forward | Out-Host
-        return $LASTEXITCODE
+        $savedReentryGitHub = $env:WORKSTATION_GITHUB_CONNECTED
+        if ($connectedGitHub -and $gitAuthorSynced) { $env:WORKSTATION_GITHUB_CONNECTED = '1' }
+        else { Remove-Item Env:WORKSTATION_GITHUB_CONNECTED -ErrorAction SilentlyContinue }
+        try {
+            & $fresh @forward | Out-Host
+            $freshExit = $LASTEXITCODE
+        } finally {
+            if ($null -eq $savedReentryGitHub) { Remove-Item Env:WORKSTATION_GITHUB_CONNECTED -ErrorAction SilentlyContinue }
+            else { $env:WORKSTATION_GITHUB_CONNECTED = $savedReentryGitHub }
+        }
+        return $freshExit
     }
     if (-not $LocalSource) {
         $script:version = (Test-StagedPayload $script:source).version
@@ -1322,13 +1496,21 @@ function Invoke-Bootstrap {
 
     Write-Step $next 'Install the VS Code Workstation profile'
     if (-not (Test-ReadyToRun)) { return 3 }
-    if ($connectedGitHub) {
+    if ($connectedGitHub -and -not $gitAuthorSynced) {
         Set-GitHubDefaultAuthor $connectedGitHub
-        Save-GitHubAccount $connectedGitHub
+        Save-GitHubAccount $connectedGitHub -ManagedGitAuthor:$script:managedGitAuthor
+        $gitAuthorSynced = $true
     }
     $arguments = @($entry, 'install', '--quiet-completion') + @(if ($CleanExtensions) { '--clean-extensions', '--reset-profile' } else { '--apply-profile' }) + @(if ($Name) { '--name', $Name })
     if ($ExtensionProfile -ne 'full') { $arguments += @('--extension-profile', $ExtensionProfile) }
-    $install = Invoke-Logged 'install' $arguments
+    $savedGitHubConnected = $env:WORKSTATION_GITHUB_CONNECTED
+    if ((-not $shouldConnectGitHub) -or ($connectedGitHub -and $gitAuthorSynced)) { $env:WORKSTATION_GITHUB_CONNECTED = '1' }
+    else { Remove-Item Env:WORKSTATION_GITHUB_CONNECTED -ErrorAction SilentlyContinue }
+    try { $install = Invoke-Logged 'install' $arguments }
+    finally {
+        if ($null -eq $savedGitHubConnected) { Remove-Item Env:WORKSTATION_GITHUB_CONNECTED -ErrorAction SilentlyContinue }
+        else { $env:WORKSTATION_GITHUB_CONNECTED = $savedGitHubConnected }
+    }
     if ($install.Code -ne 0) { Complete-Failure 'install' $install }
 
     Write-Step ($next + 1) 'Doctor'
@@ -1384,7 +1566,7 @@ try {
         }
     }
     if ($lock) { $lock.Dispose() }
-    if ($script:previewBase) { Remove-OwnedStaging $script:previewBase $script:previewRoot }
+    if ($script:previewBase) { try { Remove-OwnedStaging $script:previewBase $script:previewRoot } catch { } }
     if (Test-ColorAllowed) {
         $ProgressPreference = 'Continue'
         Write-Progress -Activity $BrandTitle -Completed

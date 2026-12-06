@@ -4,14 +4,22 @@ const vscode = require('vscode');
 function activate(context) {
   const output = vscode.window.createOutputChannel('Workstation Stability');
   context.subscriptions.push(output);
-  require('./questions.cjs').registerQuestions(vscode, context);
+  let questionsMod;
+  const loadQuestions = () => (questionsMod ||= require('./questions.cjs'));
+  let aiMod;
+  const loadAi = () => (aiMod ||= require('./ai-assistant.cjs'));
+  context.subscriptions.push(
+    vscode.commands.registerCommand('workstationStability.questions', questions => loadQuestions().runQuestionsCommand(vscode, questions)),
+    vscode.commands.registerCommand('workstationStability.configureAiApiKey', () => loadAi().configureAiApiKey(vscode, context, output)),
+    vscode.commands.registerCommand('workstationStability.testAiConnection', () => loadAi().testAiConnection(vscode, context, output)),
+    vscode.commands.registerCommand('workstationStability.generateText', payload => loadAi().generateText(vscode, context, output, payload)),
+    vscode.commands.registerCommand('workstationStability.reconnectMcp', () =>
+      vscode.commands.executeCommand('workbench.action.reloadWindow'))
+  );
   require('./import-suggestions.cjs').registerImportSuggestions(vscode, context);
-  require('./ai-assistant.cjs').registerAiCommands(vscode, context, output);
   require('./profile.cjs').watchEditorProfile(vscode, context, output);
   require('./inline-diff-guard.cjs').watchInlineDiffUndo(vscode, context, output);
   require('./google-chat.cjs').registerGoogleChat(vscode, context, output);
-  context.subscriptions.push(vscode.commands.registerCommand('workstationStability.reconnectMcp', () =>
-    vscode.commands.executeCommand('workbench.action.reloadWindow')));
 }
 
 module.exports = { activate };

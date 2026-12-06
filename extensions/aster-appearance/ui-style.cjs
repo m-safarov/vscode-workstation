@@ -46,12 +46,19 @@ function write(appRoot, settings) {
 
 // Setup adds the addon while the IDE is closed. Before Workstation Stability
 // 1.3.27 it rode inside Jelly Cursor's script, which also counts.
+const addonCache = new Map();
 function addonReady(appRoot) {
+  if (!appRoot || typeof appRoot !== 'string') return false;
+  if (addonCache.has(appRoot)) return addonCache.get(appRoot);
+  let ready = false;
   try {
     const folder = directory(appRoot), html = fs.readFileSync(path.join(folder, 'workbench.html'), 'utf8');
-    if (html.includes('<!-- workstation-ui:start -->')) return fs.existsSync(path.join(folder, 'workstation-ui.js'));
-    return html.includes('<!-- jelly-cursor:start -->') && fs.readFileSync(path.join(folder, 'jelly-cursor.js'), 'utf8').includes('/* workstation-ui:start */');
-  } catch { return false; }
+    if (html.includes('<!-- workstation-ui:start -->')) ready = fs.existsSync(path.join(folder, 'workstation-ui.js'));
+    else ready = html.includes('<!-- jelly-cursor:start -->') && fs.readFileSync(path.join(folder, 'jelly-cursor.js'), 'utf8').includes('/* workstation-ui:start */');
+  } catch { ready = false; }
+  addonCache.set(appRoot, ready);
+  return ready;
 }
+function resetCache() { addonCache.clear(); }
 
-module.exports = { FILE, HEADER, css, write, directory, safeFamily, addonReady };
+module.exports = { FILE, HEADER, css, write, directory, safeFamily, addonReady, resetCache };

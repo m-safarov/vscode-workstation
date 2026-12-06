@@ -130,7 +130,7 @@
   {
     "id": "vitest.explorer",
     "name": "Vitest",
-    "description": "Runs and debugs the project's Vitest tests from the Testing view; it starts only in a project with Vitest.",
+    "description": "Runs and debugs the project's Vitest tests from the Testing view; stays silent unless Vitest is installed in the project.",
     "category": "Testing",
     "source": "gallery",
     "trackLatest": true
@@ -146,7 +146,7 @@
   {
     "id": "workstation.calm-typescript",
     "name": "Calm TypeScript",
-    "version": "3.5.4",
+    "version": "3.6.0",
     "description": "Calm, readable errors and warnings (soft squiggles, visible Error Lens) with a short highlight after Ctrl+S.",
     "category": "Programming Languages",
     "source": "local-vsix"
@@ -154,7 +154,7 @@
   {
     "id": "workstation.git-branch-panel",
     "name": "Git Branch Panel",
-    "version": "1.17.0",
+    "version": "1.18.0",
     "description": "GitHub panel in Explorer: commit, push, pull, branches, pull requests and npm scripts under your GitHub account.",
     "category": "Other",
     "source": "local-vsix"
@@ -162,7 +162,7 @@
   {
     "id": "workstation.stability-helper",
     "name": "Workstation Stability",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "description": "Applies and checks the managed editor profile and opens the official Google chat in the Secondary Side Bar.",
     "category": "Other",
     "source": "local-vsix"
@@ -170,7 +170,7 @@
   {
     "id": "workstation.aster-appearance",
     "name": "Aster Atelier",
-    "version": "2.1.4",
+    "version": "2.2.0",
     "description": "22 eye-friendly themes (12 dark, 10 light) and 10 coding fonts with ligatures in one studio.",
     "category": "Other",
     "source": "local-vsix"

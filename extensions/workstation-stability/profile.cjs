@@ -82,6 +82,7 @@ function mergeManagedValue(key, previous, managed) {
 const WINDOW_SCOPED_SETTINGS = new Set([
   'files.associations', 'editor.tokenColorCustomizations', 'editor.semanticTokenColorCustomizations',
   'security.workspace.trust.enabled', 'security.workspace.trust.untrustedFiles',
+  'security.workspace.trust.startupPrompt', 'security.workspace.trust.banner', 'security.workspace.trust.emptyWindow',
   'extensions.autoUpdate', 'extensions.autoCheckUpdates', 'window.menuBarVisibility', 'window.zoomLevel',
   'problems.visibility',
 ]);
@@ -162,36 +163,52 @@ function managedLanguageSettings(current, managed) {
 }
 
 function parseSettings(content) {
-  let quoted = false, escaped = false, stripped = '';
-  for (let i = 0; i < content.length; i++) {
-    const ch = content[i], next = content[i + 1];
+  const input = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+  const strippedParts = [];
+  let quoted = false, escaped = false, segStart = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
     if (quoted) {
-      stripped += ch;
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
       else if (ch === '"') quoted = false;
-    } else if (ch === '"') { quoted = true; stripped += ch; }
-    else if (ch === '/' && next === '/') { while (i + 1 < content.length && content[i + 1] !== '\n') i++; stripped += ' '; }
-    else if (ch === '/' && next === '*') {
-      const end = content.indexOf('*/', i + 2);
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === '/' && input[i + 1] === '/') {
+      if (i > segStart) strippedParts.push(input.slice(segStart, i));
+      strippedParts.push(' ');
+      while (i + 1 < input.length && input[i + 1] !== '\n') i++;
+      segStart = i + 1;
+    } else if (ch === '/' && input[i + 1] === '*') {
+      const end = input.indexOf('*/', i + 2);
       if (end === -1) throw new Error('Incomplete comment');
-      i = end + 1; stripped += ' ';
-    } else stripped += ch;
+      if (i > segStart) strippedParts.push(input.slice(segStart, i));
+      strippedParts.push(' ');
+      i = end + 1;
+      segStart = i + 1;
+    }
   }
-  let cleaned = ''; quoted = false; escaped = false;
+  if (segStart < input.length) strippedParts.push(input.slice(segStart));
+  const stripped = strippedParts.length === 1 ? strippedParts[0] : strippedParts.join('');
+  const cleanedParts = [];
+  quoted = false; escaped = false; segStart = 0;
   for (let i = 0; i < stripped.length; i++) {
     const ch = stripped[i];
     if (!quoted && ch === ',') {
       let after = i + 1;
-      while (/\s/.test(stripped[after] || '') && after < stripped.length) after++;
-      if (stripped[after] === '}' || stripped[after] === ']') continue;
+      while (after < stripped.length && (stripped[after] === ' ' || stripped[after] === '\t' || stripped[after] === '\r' || stripped[after] === '\n')) after++;
+      if (stripped[after] === '}' || stripped[after] === ']') {
+        if (i > segStart) cleanedParts.push(stripped.slice(segStart, i));
+        segStart = i + 1;
+        continue;
+      }
     }
-    cleaned += ch;
     if (quoted && escaped) escaped = false;
     else if (quoted && ch === '\\') escaped = true;
     else if (ch === '"') quoted = !quoted;
   }
-  return JSON.parse(cleaned.replace(/^\uFEFF/, ''));
+  if (segStart < stripped.length) cleanedParts.push(stripped.slice(segStart));
+  return JSON.parse(cleanedParts.length === 1 ? cleanedParts[0] : cleanedParts.join(''));
 }
 
 function uriLabel(uri) { return uri?.scheme && uri.scheme !== 'file' ? uri.toString() : uri?.fsPath || uri?.path; }
@@ -208,16 +225,18 @@ async function inspectProjectConflicts(vscode, desired, options = {}) {
   const sources = [], readErrors = [];
   const userSelectors = Object.fromEntries(Object.keys(root).filter(key => selectorLanguages(key).length)
     .map(key => [key, root.inspect(key)?.globalValue || root.get(key)]));
+  const userSelectorLangs = new Set(Object.keys(userSelectors).flatMap(selectorLanguages));
   async function source(uri, scope, folder, isWorkspaceFile = false) {
     if (!uri) return;
     const label = uriLabel(uri);
     try {
       let bytes;
       if ((!uri.scheme || uri.scheme === 'file') && uri.fsPath) {
-        if (!fs.existsSync(uri.fsPath)) return;
-        const info = fs.statSync(uri.fsPath);
+        let info;
+        try { info = await fs.promises.stat(uri.fsPath); }
+        catch (statError) { if (statError.code === 'ENOENT') return; throw statError; }
         if (!info.isFile() || info.size > 8 * 1024 * 1024) throw new Error('Unsupported settings file');
-        bytes = fs.readFileSync(uri.fsPath);
+        bytes = await fs.promises.readFile(uri.fsPath);
       } else if (workspace.fs?.readFile) bytes = await workspace.fs.readFile(uri);
       else return;
       if (bytes.length > 8 * 1024 * 1024) throw new Error('Settings file too large');
@@ -228,9 +247,11 @@ async function inspectProjectConflicts(vscode, desired, options = {}) {
       if (!['ENOENT', 'FileNotFound'].includes(error.code)) readErrors.push({ source: label, error: 'settings source could not be read or parsed' });
     }
   }
-  await source(workspace.workspaceFile, 'workspace', undefined, true);
-  for (const folder of folders) await source(folderSettingsUri(vscode, folder.uri), workspace.workspaceFile ? 'workspace-folder' : 'workspace', uriLabel(folder.uri));
-  const keys = new Set(), languages = new Set(), relevantLanguages = new Set();
+  await Promise.all([
+    source(workspace.workspaceFile, 'workspace', undefined, true),
+    ...folders.map(folder => source(folderSettingsUri(vscode, folder.uri), workspace.workspaceFile ? 'workspace-folder' : 'workspace', uriLabel(folder.uri))),
+  ]);
+  const keys = new Set(), languages = new Set(), relevantLanguages = new Set(), inspectedLangIds = new Set();
   const desiredByLanguage = new Map();
   for (const [key, value] of Object.entries(desired)) {
     const ids = selectorLanguages(key);
@@ -252,6 +273,7 @@ async function inspectProjectConflicts(vscode, desired, options = {}) {
     for (const id of inspected?.languageIds || []) {
       languages.add(id);
       relevantLanguages.add(id);
+      inspectedLangIds.add(id);
     }
   }
   for (const selector of [...Object.keys(root), ...sources.flatMap(item => Object.keys(item.settings))]) {
@@ -260,8 +282,10 @@ async function inspectProjectConflicts(vscode, desired, options = {}) {
       relevantLanguages.add(id);
     }
   }
-  try { for (const id of await vscode.languages?.getLanguages?.() || []) languages.add(id); }
-  catch { readErrors.push({ source: 'editor languages API', error: 'registered languages could not be enumerated' }); }
+  if (!options.activeOnly) {
+    try { for (const id of await vscode.languages?.getLanguages?.() || []) languages.add(id); }
+    catch { readErrors.push({ source: 'editor languages API', error: 'registered languages could not be enumerated' }); }
+  }
   for (const document of workspace.textDocuments || []) {
     if (document.languageId) { languages.add(document.languageId); relevantLanguages.add(document.languageId); }
   }
@@ -292,19 +316,36 @@ async function inspectProjectConflicts(vscode, desired, options = {}) {
     ['defaultLanguageValue', 'default-language'], ['globalLanguageValue', 'user-language'],
     ['workspaceLanguageValue', 'workspace'], ['workspaceFolderLanguageValue', 'workspace-folder'], ['policyValue', 'policy'],
   ];
-  const scanLanguages = options.activeOnly && languages.size > 25 ? relevantLanguages : languages;
+  const scanLanguages = options.activeOnly ? relevantLanguages : languages;
+  const hasAnySources = sources.length > 0;
+  const langKeysCache = new Map();
+  function keysForLanguage(languageId) {
+    if (langKeysCache.has(languageId)) return langKeysCache.get(languageId);
+    const langMap = desiredByLanguage.get(languageId);
+    let list;
+    // In activeOnly mode, if no workspace/folder settings files and no user/inspected
+    // language overrides exist for this language, only managed language keys can be active conflicts.
+    if (options.activeOnly && !hasAnySources && !userSelectorLangs.has(languageId) && !inspectedLangIds.has(languageId)) {
+      list = langMap ? [...langMap.keys()].filter(k => !windowKeySet.has(k) && !NON_LANGUAGE_RESOURCE_SETTINGS.has(k)) : [];
+    } else if (langMap) {
+      list = [...new Set([...globalLanguageKeys, ...langMap.keys()])].filter(k => !windowKeySet.has(k) && !NON_LANGUAGE_RESOURCE_SETTINGS.has(k));
+    } else {
+      list = globalLanguageKeys;
+    }
+    langKeysCache.set(languageId, list);
+    return list;
+  }
   let scannedCount = 0;
   for (const context of contexts) {
     for (const languageId of [undefined, ...scanLanguages]) {
+      const langMap = languageId ? desiredByLanguage.get(languageId) : undefined;
+      const keysToCheck = !languageId ? keyList : keysForLanguage(languageId);
+      if (!keysToCheck.length) continue;
       if (scannedCount > 0 && scannedCount % 15 === 0) {
         await new Promise(resolve => setImmediate(resolve));
       }
       scannedCount++;
       const config = languageId ? workspace.getConfiguration(undefined, { uri: context.uri, languageId }) : context.uri ? workspace.getConfiguration(undefined, context.uri) : root;
-      const langMap = languageId ? desiredByLanguage.get(languageId) : undefined;
-      const keysToCheck = !languageId
-        ? keyList
-        : langMap ? [...new Set([...globalLanguageKeys, ...langMap.keys()])].filter(k => !windowKeySet.has(k) && !NON_LANGUAGE_RESOURCE_SETTINGS.has(k)) : globalLanguageKeys;
       for (const key of keysToCheck) {
         const want = expected(key, languageId);
         if (want === undefined) continue;
@@ -426,8 +467,12 @@ async function applyEditorProfile(vscode, context, options = {}) {
   // After a request is applied, an explicit user value stays (it is reported as an
   // override); a value back at its default is restored once per request, so a
   // reset settings file is repaired without fighting a later deliberate reset.
+  // Keys that were unavailable because their extension was not registered yet
+  // stay pending and are applied automatically as soon as they become registered.
   const restored = context.globalState.get('editorProfileRestored');
   const restoredKeys = new Set(restored?.requestId === plan.requestId ? restored.keys : []);
+  const pendingRecord = context.globalState.get('editorProfilePendingKeys');
+  const pendingKeys = new Set(pendingRecord?.requestId === plan.requestId ? pendingRecord.keys : []);
   const failed = [], overrides = [], applied = [], unavailable = [], preservedExisting = [];
   let configSnapshot = config;
   const inspectedByKey = new Map();
@@ -448,25 +493,33 @@ async function applyEditorProfile(vscode, context, options = {}) {
       const next = mergeManagedValue(key, previous, value);
       const stale = /^\[.+\]$/.test(key) ? !same(previous, next) : !contains(previous, value);
       const restore = alreadyApplied && previous === undefined && !restoredKeys.has(key);
-      if (stale && (!alreadyApplied || restore)) {
-        await configSnapshot.update(key, next, vscode.ConfigurationTarget.Global);
+      const pendingRetry = alreadyApplied && pendingKeys.has(key);
+      if (stale && (!alreadyApplied || restore || pendingRetry)) {
+        options.onWriteStart?.();
+        try {
+          await configSnapshot.update(key, next, vscode.ConfigurationTarget.Global);
+        } finally {
+          options.onWriteEnd?.();
+        }
         applied.push(key);
         if (restore) restoredKeys.add(key);
         configSnapshot = vscode.workspace.getConfiguration(undefined, null);
-        inspectedByKey.clear();
+        inspectedByKey.set(key, configSnapshot.inspect(key));
       }
       if (!contains(configSnapshot.get(key), value)) overrides.push(key);
     } catch { failed.push(key); }
   }
   let reactSnippets;
   if (desired['reactSnippets.settings.importReactOnTop'] === false) {
+    options.onWriteStart?.();
     try { reactSnippets = await require('./react-snippets.cjs').refreshReactSnippets(vscode); }
     catch (error) { reactSnippets = { status: 'reload-required', reason: error.message }; }
+    finally { options.onWriteEnd?.(); }
   }
   const unavailableSet = new Set(unavailable);
   const diagnostics = await inspectProjectConflicts(vscode,
     unavailableSet.size ? Object.fromEntries(Object.entries(desired).filter(([key]) => !unavailableSet.has(key))) : desired,
-    { activeOnly: true, windowScoped, inspectedByKey: applied.length ? undefined : inspectedByKey });
+    { activeOnly: true, windowScoped, inspectedByKey });
   for (const conflict of diagnostics.conflicts) if (conflict.active) {
     const key = conflict.languageId ? '[' + conflict.languageId + '].' + conflict.key : conflict.key;
     if (!overrides.includes(key)) overrides.push(key);
@@ -480,10 +533,23 @@ async function applyEditorProfile(vscode, context, options = {}) {
   if (alreadyApplied) {
     result.skipped = applied.length ? 'already applied in this IDE profile; restored ' + applied.length + ' managed values found at defaults'
       : 'already applied in this IDE profile; verified current values';
-    if (applied.length) await context.globalState.update('editorProfileRestored', { requestId: plan.requestId, keys: [...restoredKeys] });
+    if (applied.length) {
+      const nextRestored = { requestId: plan.requestId, keys: [...restoredKeys] };
+      if (!same(restored, nextRestored)) await context.globalState.update('editorProfileRestored', nextRestored);
+    }
   }
-  await context.globalState.update('editorProfileStatus', result);
-  if (!failed.length) await context.globalState.update('editorProfileRequest', plan.requestId);
+  if (unavailable.length) {
+    const nextPending = { requestId: plan.requestId, keys: unavailable };
+    if (!same(pendingRecord, nextPending)) await context.globalState.update('editorProfilePendingKeys', nextPending);
+  } else if (pendingRecord !== undefined) {
+    await context.globalState.update('editorProfilePendingKeys', undefined);
+  }
+  if (!same(context.globalState.get('editorProfileStatus'), result)) {
+    await context.globalState.update('editorProfileStatus', result);
+  }
+  if (!failed.length && context.globalState.get('editorProfileRequest') !== plan.requestId) {
+    await context.globalState.update('editorProfileRequest', plan.requestId);
+  }
   return result;
 }
 
@@ -542,15 +608,17 @@ async function openConflict(vscode, result) {
 function watchEditorProfile(vscode, context, output, options = {}) {
   const file = options.file || path.join(os.homedir(), '.vscode-workstation/config/workstation-setup/editor-profile.json');
   const directory = path.dirname(file);
+  const debounceMs = Number.isFinite(options.debounceMs) && options.debounceMs >= 0 ? options.debounceMs : 600;
   let disposed = false, timer, running, rerun = false, pendingForce = false;
+  let writeDepth = 0, hasUnavailable = false;
   const seenLanguages = new Set();
   const seenSingleFiles = new Set();
   let lastLoggedProfile = null;
   let lastProfileStamp = null;
-  const profileStamp = () => {
-    try { const info = fs.statSync(file); return `${info.mtimeMs}:${info.size}`; } catch { return null; }
+  const profileStamp = async () => {
+    try { const info = await fs.promises.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return null; }
   };
-  lastProfileStamp = profileStamp();
+  void profileStamp().then(stamp => { if (!disposed && lastProfileStamp === null) lastProfileStamp = stamp; });
   let managedKeys = null;
   function refreshManagedKeys(plan) {
     if (!plan) { managedKeys = null; return; }
@@ -582,10 +650,17 @@ function watchEditorProfile(vscode, context, output, options = {}) {
   async function apply(force = false) {
     if (disposed) return;
     if (running) { rerun = true; pendingForce = pendingForce || force; return running; }
-    running = applyEditorProfile(vscode, context, { force, file, onPlan: refreshManagedKeys });
+    running = applyEditorProfile(vscode, context, {
+      force,
+      file,
+      onPlan: refreshManagedKeys,
+      onWriteStart: () => { writeDepth++; },
+      onWriteEnd: () => { writeDepth = Math.max(0, writeDepth - 1); },
+    });
     try {
       const result = await running;
       if (!disposed) {
+        hasUnavailable = Boolean(result?.unavailable?.length);
         for (const id of result?.checkedLanguages || []) seenLanguages.add(id);
         const serialized = JSON.stringify(result);
         if (force || serialized !== lastLoggedProfile) {
@@ -600,15 +675,24 @@ function watchEditorProfile(vscode, context, output, options = {}) {
         }
       }
       return result;
-    } catch {
+    } catch (error) {
       managedKeys = null;
-      if (!disposed) output.appendLine('Editor profile failed to apply; rerun setup or use Workstation: Apply and Check Editor Settings.');
+      if (!disposed) output.appendLine('Editor profile failed to apply (' + (error?.message || String(error)) + '); rerun setup or use Workstation: Apply and Check Editor Settings.');
     } finally {
       running = undefined;
       if (rerun && !disposed) { rerun = false; schedule(); }
     }
   }
-  function schedule() { clearTimeout(timer); timer = setTimeout(() => { const forced = pendingForce; pendingForce = false; void apply(forced); }, 600); }
+  function schedule() {
+    if (disposed) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (disposed) return;
+      const forced = pendingForce;
+      pendingForce = false;
+      void apply(forced);
+    }, debounceMs);
+  }
   context.subscriptions.push(vscode.commands.registerCommand('workstationStability.applySettings', async () => {
     const choice = await vscode.window.showWarningMessage(
       'Restore managed defaults, including the configured theme? Your selected theme will be replaced. Personal token rules are preserved.',
@@ -641,10 +725,17 @@ function watchEditorProfile(vscode, context, output, options = {}) {
   }));
   if (vscode.workspace.onDidChangeConfiguration) {
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+      if (writeDepth > 0) return;
       if (event && typeof event.affectsConfiguration === 'function' && managedKeys && managedKeys.length) {
         if (!managedKeys.some(key => event.affectsConfiguration(key))) return;
       }
       schedule();
+    }));
+  }
+  if (vscode.extensions?.onDidChange) {
+    context.subscriptions.push(vscode.extensions.onDidChange(() => {
+      extensionCache = null;
+      if (hasUnavailable) schedule();
     }));
   }
   if (vscode.workspace.onDidChangeWorkspaceFolders) context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => { seenLanguages.clear(); seenSingleFiles.clear(); schedule(); }));
@@ -666,14 +757,21 @@ function watchEditorProfile(vscode, context, output, options = {}) {
   if (fs.existsSync(directory)) {
     const watcher = fs.watch(directory, (_event, filename) => {
       if (filename && filename !== path.basename(file)) return;
-      const stamp = profileStamp();
-      if (!filename && stamp === lastProfileStamp) return;
-      lastProfileStamp = stamp;
+      if (!filename) {
+        void profileStamp().then(stamp => {
+          if (disposed || stamp === lastProfileStamp) return;
+          lastProfileStamp = stamp;
+          managedKeys = null;
+          schedule();
+        });
+        return;
+      }
+      void profileStamp().then(stamp => { if (!disposed) lastProfileStamp = stamp; });
       managedKeys = null;
       schedule();
     });
     watcher.on('error', () => { if (!disposed) output.appendLine('Profile watcher unavailable; settings will be checked at next startup.'); });
-    context.subscriptions.push({ dispose() { watcher.close(); } });
+    context.subscriptions.push({ dispose() { try { watcher.close(); } catch {} } });
   }
   context.subscriptions.push({ dispose() { disposed = true; clearTimeout(timer); } });
   schedule();

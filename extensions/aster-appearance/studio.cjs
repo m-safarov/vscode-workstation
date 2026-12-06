@@ -91,9 +91,19 @@ function createStudio(host) {
   function probe(font) {
     const id = crypto.randomUUID();
     return new Promise(resolve => {
-      const timer = setTimeout(() => { probes.delete(id); resolve(false); }, 4000);
-      probes.set(id, { resolve: value => { clearTimeout(timer); resolve(value); } });
-      void post({ type: 'probe', id, family: font.family, localNames: font.localNames }).then(sent => sent || probes.get(id)?.resolve(false));
+      let settled = false;
+      const finish = value => {
+        if (settled) return;
+        settled = true;
+        probes.delete(id);
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(false), 4000);
+      probes.set(id, { resolve: finish });
+      void post({ type: 'probe', id, family: font.family, localNames: font.localNames }).then(sent => {
+        if (!sent) finish(false);
+      });
     });
   }
   async function applyFont(message) {
@@ -188,12 +198,18 @@ function createStudio(host) {
   return { open, update, dispose() { panel?.dispose?.(); } };
 }
 
+const iconExistsCache = new Map();
+function iconExists(file) {
+  if (!iconExistsCache.has(file)) iconExistsCache.set(file, fs.existsSync(file));
+  return iconExistsCache.get(file);
+}
+
 function page(vscode, webview, root, iconRoot) {
   const nonce = crypto.randomBytes(24).toString('hex');
   const uri = name => webview.asWebviewUri(vscode.Uri.file(path.join(root, name))).toString();
   const files = SAMPLE_FILES.map(([name, icon, fallback]) => {
     const file = iconRoot && path.join(iconRoot, icon);
-    const image = file && fs.existsSync(file) ? `<img src="${webview.asWebviewUri(vscode.Uri.file(file))}" alt="">`
+    const image = file && iconExists(file) ? `<img src="${webview.asWebviewUri(vscode.Uri.file(file))}" alt="">`
       : `<span class="file-symbol" aria-hidden="true">${fallback}</span>`;
     return `<span class="sample-file">${image}${name}</span>`;
   }).join('');

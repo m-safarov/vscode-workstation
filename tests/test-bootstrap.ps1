@@ -263,33 +263,68 @@ try {
 
     & {
         $authorFunctions = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
-            @('Parse-GitHubIdentityJson', 'Set-GitHubDefaultAuthor', 'Invoke-Native', 'Invoke-NativeStdout') -contains $_.Name })
+            @('Parse-GitHubIdentityJson', 'Save-GitHubAccount', 'Set-GitHubDefaultAuthor', 'Invoke-Native', 'Invoke-NativeStdout') -contains $_.Name })
         foreach ($function in $authorFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }
+        $okLines = New-Object Collections.Generic.List[string]
         function Write-Line {}
-        function Write-Ok {}
+        function Write-Ok([string]$Text) { $okLines.Add($Text) }
         $previousGit = $script:git
         $previousGlobal = $env:GIT_CONFIG_GLOBAL
+        $previousAuthorProfile = $env:USERPROFILE
+        $previousManaged = $script:managedGitAuthor
         try {
             $script:git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+            $env:USERPROFILE = Join-Path $testRoot 'git-author-profile'
+            $authorAccountFile = Join-Path $env:USERPROFILE '.vscode-workstation\config\workstation-setup\github-account.json'
             $env:GIT_CONFIG_GLOBAL = Join-Path $testRoot 'git-author-settings'
             [IO.File]::WriteAllText($env:GIT_CONFIG_GLOBAL, '', $utf8)
             $author = Parse-GitHubIdentityJson '{"id":42,"login":"fixture-user","name":"Fixture User"}'
             Set-GitHubDefaultAuthor $author
+            Assert-True ($script:managedGitAuthor -eq $true) 'Initial managed global Git author marks managedGitAuthor true'
+            Save-GitHubAccount $author -ManagedGitAuthor:$script:managedGitAuthor
             Assert-True ((& $script:git config --global --get user.name) -ceq 'Fixture User') 'A new terminal uses the verified full GitHub author name'
             Assert-True ((& $script:git config --global --get user.email) -ceq '42+fixture-user@users.noreply.github.com') 'A new terminal uses the accounts GitHub address'
+            $savedFirst = [IO.File]::ReadAllText($authorAccountFile) | ConvertFrom-Json
+            Assert-True ($savedFirst.managedGitAuthor.login -ceq 'fixture-user' -and $savedFirst.managedGitAuthor.name -ceq 'Fixture User' -and $savedFirst.managedGitAuthor.email -ceq '42+fixture-user@users.noreply.github.com') 'Save-GitHubAccount persists managedGitAuthor metadata'
             $original = [IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL)
             Set-GitHubDefaultAuthor $author
             Assert-True ([IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL) -ceq $original) 'Repeated setup leaves the global Git author stable'
             & $script:git config --global user.name 'fixture-user'
             Set-GitHubDefaultAuthor $author
             Assert-True ((& $script:git config --global --get user.name) -ceq 'Fixture User') 'A stored login used as Git author is upgraded to the full name for the same account'
+            $switchedAuthor = Parse-GitHubIdentityJson '{"id":99,"login":"second-user","name":"Second Developer"}'
+            Set-GitHubDefaultAuthor $switchedAuthor
+            Assert-True ($script:managedGitAuthor -eq $true) 'Account switch keeps managedGitAuthor true'
+            Save-GitHubAccount $switchedAuthor -ManagedGitAuthor:$script:managedGitAuthor
+            Assert-True ((& $script:git config --global --get user.name) -ceq 'Second Developer') 'Account switch updates managed global Git user.name to the new user'
+            Assert-True ((& $script:git config --global --get user.email) -ceq '99+second-user@users.noreply.github.com') 'Account switch updates managed global Git user.email to the new user'
+            $savedSwitched = [IO.File]::ReadAllText($authorAccountFile) | ConvertFrom-Json
+            Assert-True ($savedSwitched.login -ceq 'second-user' -and $savedSwitched.managedGitAuthor.login -ceq 'second-user' -and $savedSwitched.managedGitAuthor.name -ceq 'Second Developer' -and $savedSwitched.managedGitAuthor.email -ceq '99+second-user@users.noreply.github.com') 'Account switch updates managedGitAuthor in github-account.json to the new user'
+            [IO.File]::WriteAllText($authorAccountFile, '{"schema":1,"login":"fixture-user","id":"42","email":"42+fixture-user@users.noreply.github.com","source":"gh-oauth"}', $utf8)
+            & $script:git config --global user.name 'Legacy Full Name'
+            & $script:git config --global user.email '42+fixture-user@users.noreply.github.com'
+            Set-GitHubDefaultAuthor $switchedAuthor
+            Assert-True ($script:managedGitAuthor -eq $true) 'v4.0.4 upgrade account switch keeps managedGitAuthor true'
+            Assert-True ((& $script:git config --global --get user.name) -ceq 'Second Developer') 'v4.0.4 upgrade account switch updates user.name'
+            Assert-True ((& $script:git config --global --get user.email) -ceq '99+second-user@users.noreply.github.com') 'v4.0.4 upgrade account switch updates user.email'
+            [IO.File]::WriteAllText($env:GIT_CONFIG_GLOBAL, '', $utf8)
+            & $script:git config --global user.name 'Personal Dev'
+            $okLines.Clear()
+            Set-GitHubDefaultAuthor $switchedAuthor
+            Assert-True ($script:managedGitAuthor -eq $false) 'Half-configured global Git with custom user.name sets managedGitAuthor false'
+            Assert-True ((& $script:git config --global --get user.name) -ceq 'Personal Dev') 'Half-configured global Git preserves existing user.name'
+            Assert-True ((& $script:git config --global --get user.email) -ceq '99+second-user@users.noreply.github.com') 'Half-configured global Git fills missing user.email from GitHub account'
+            Assert-True (($okLines -join "`n") -match 'Personal Dev' -and ($okLines -join "`n") -notmatch 'Second Developer') 'Half-configured global Git logs the effective kept user.name'
             & $script:git config --global user.name 'Other Person'
             & $script:git config --global user.email 'other@example.invalid'
             $other = [IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL)
             Set-GitHubDefaultAuthor $author
+            Assert-True ($script:managedGitAuthor -eq $false) 'Deliberately configured unrelated author clears managedGitAuthor'
             Assert-True ([IO.File]::ReadAllText($env:GIT_CONFIG_GLOBAL) -ceq $other) 'A deliberately configured global Git identity must be preserved'
         } finally {
             $script:git = $previousGit
+            $script:managedGitAuthor = $previousManaged
+            $env:USERPROFILE = $previousAuthorProfile
             if ($null -eq $previousGlobal) { Remove-Item Env:GIT_CONFIG_GLOBAL -ErrorAction SilentlyContinue }
             else { $env:GIT_CONFIG_GLOBAL = $previousGlobal }
         }

@@ -9,7 +9,7 @@ const { PanelError } = require('../git-errors');
 const { tr } = require('../text');
 const { VISIBLE, loadReadyState, checkBranchName } = require('./common');
 const { checkRemoteDeleteAuthorization } = require('./pull-requests');
-const { githubPushArgs } = require('../github-cli');
+const { githubPushArgs, githubFetchArgs } = require('../github-cli');
 
 const ALLOWED_SCOPES = new Set(['local', 'remote', 'both']);
 
@@ -19,9 +19,12 @@ async function currentBranch(cwd) {
 
 // Fetching is useful but never required: branches are created, switched and
 // deleted offline and in repositories without origin too. It runs quietly.
-async function tryFetch(cwd, remote, remoteName = 'origin') {
+async function tryFetch(cwd, remote, remoteName = 'origin', panel = null) {
   if (!remote) return false;
-  return runGit(['fetch', remoteName, '--prune'], cwd).then(() => true, () => false);
+  const args = panel
+    ? await githubFetchArgs(panel, cwd, remoteName, ['fetch', remoteName, '--prune']).catch(() => ['fetch', remoteName, '--prune'])
+    : ['fetch', remoteName, '--prune'];
+  return runGit(args, cwd).then(() => true, () => false);
 }
 
 function requireSavedEditors(panel, cwd) {
@@ -81,7 +84,7 @@ async function newBranch(panel, request) {
   let branches = state.branches;
   const knownLocalBase = branches.find(branch => branch.name === baseName && branch.isLocal);
   if (!knownLocalBase && state.remote) {
-    await tryFetch(cwd, state.remote);
+    await tryFetch(cwd, state.remote, 'origin', panel);
     ({ branches } = await listBranches(cwd, state.branch));
   }
   if (branches.some(branch => branch.name === name)) throw new PanelError(tr(`Ветка "${name}" уже есть.`, `Branch "${name}" already exists.`));
@@ -148,8 +151,10 @@ async function resolveSha(cwd, ref) {
   return runGit(['rev-parse', '--verify', '--quiet', ref], cwd).catch(() => null);
 }
 
-async function remoteSha(cwd, branch, remoteName = 'origin') {
-  const line = await runGit(['ls-remote', '--heads', remoteName, `refs/heads/${branch}`], cwd).catch(() => '');
+async function remoteSha(cwd, branch, remoteName = 'origin', panel = null) {
+  const baseArgs = ['ls-remote', '--heads', remoteName, `refs/heads/${branch}`];
+  const args = panel ? await githubFetchArgs(panel, cwd, remoteName, baseArgs).catch(() => baseArgs) : baseArgs;
+  const line = await runGit(args, cwd).catch(() => '');
   const sha = line.trim().split(/\s+/)[0];
   return /^[a-f0-9]{40,64}$/i.test(sha || '') ? sha : null;
 }
@@ -160,17 +165,20 @@ async function countMissingFrom(cwd, base, sha) {
   return Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
-function normalizeFsPath(value) {
+async function normalizeFsPath(value) {
   try {
-    return fs.realpathSync.native(value);
+    return await fs.promises.realpath(value);
   } catch {
     return path.resolve(value);
   }
 }
 
-function samePath(left, right) {
+async function samePath(left, right, platform = process.platform) {
   if (!left || !right) return false;
-  return normalizeFsPath(left).toLowerCase() === normalizeFsPath(right).toLowerCase();
+  const [normLeft, normRight] = await Promise.all([normalizeFsPath(left), normalizeFsPath(right)]);
+  return platform === 'win32' || platform === 'darwin'
+    ? normLeft.toLowerCase() === normRight.toLowerCase()
+    : normLeft === normRight;
 }
 
 async function planDeletion(panel, cwd, names, state, online, scope, remoteName) {
@@ -183,17 +191,17 @@ async function planDeletion(panel, cwd, names, state, online, scope, remoteName)
     const local = wantLocal ? await resolveSha(cwd, `refs/heads/${branch}`) : null;
     if (local) {
       const checkedOutAt = worktrees.get(branch);
-      if (checkedOutAt && !samePath(checkedOutAt, state.root)) {
+      if (checkedOutAt && !(await samePath(checkedOutAt, state.root))) {
         throw new PanelError(tr(`Ветка "${branch}" открыта в другом worktree (${checkedOutAt}). Закрой или переключи тот worktree сначала.`,
           `Branch "${branch}" is checked out in another worktree (${checkedOutAt}). Switch or remove that worktree first.`));
       }
     }
-    const remote = wantRemote && state.remote && online ? await remoteSha(cwd, branch, remoteName) : null;
+    const remote = wantRemote && state.remote && online ? await remoteSha(cwd, branch, remoteName, panel) : null;
     if (remote) {
       // Ensure the remote commit exists locally so unmerged counts & backups cannot miss commits pushed mid-flight.
       const hasRemoteCommit = await runGit(['cat-file', '-e', remote + '^{commit}'], cwd).then(() => true, () => false);
       if (!hasRemoteCommit) {
-        await tryFetch(cwd, state.remote, remoteName);
+        await tryFetch(cwd, state.remote, remoteName, panel);
         const fetchedCommit = await runGit(['cat-file', '-e', remote + '^{commit}'], cwd).then(() => true, () => false);
         if (!fetchedCommit) {
           throw new PanelError(tr(`На ${remoteName} появились новые commits ветки "${branch}". Обнови из GitHub (↻) и повтори удаление.`,
@@ -354,7 +362,7 @@ async function deleteBranches(panel, request) {
   const deletingCurrentLocal = scope !== 'remote' && names.includes(state.branch);
   if (deletingCurrentLocal) requireSavedEditors(panel, cwd);
   panel.progress(tr('Подготовка удаления…', 'Preparing deletion…'));
-  const online = scope === 'local' ? false : await tryFetch(cwd, state.remote, remoteName);
+  const online = scope === 'local' ? false : await tryFetch(cwd, state.remote, remoteName, panel);
   const plan = await planDeletion(panel, cwd, names, state, online, scope, remoteName);
   if (!await panel.confirm(describeDeletion(plan, state, online, scope, remoteName), tr('Удалить', 'Delete'))) return;
   if (deletingCurrentLocal && (await currentBranch(cwd) !== state.branch ||
@@ -369,7 +377,7 @@ async function deleteBranches(panel, request) {
     if (outcome.error) failed.push({ name: item.branch, error: outcome.error });
     else deleted.push(item.branch);
   }
-  if (scope !== 'local') await tryFetch(cwd, state.remote, remoteName);
+  if (scope !== 'local') await tryFetch(cwd, state.remote, remoteName, panel);
   const report = deletionReport(deleted, failed, backups, keptBranch);
   panel.notice(report.level, report.text, report.sticky ? { sticky: true } : {});
 }

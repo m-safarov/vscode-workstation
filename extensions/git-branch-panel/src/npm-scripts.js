@@ -178,7 +178,11 @@ class NpmScripts {
   register() {
     const { window, commands, workspace } = this.vscode;
     const watcher = workspace.createFileSystemWatcher('**/package.json');
-    const onPackage = uri => { if (!/[\\/]node_modules[\\/]/.test(uri?.fsPath || '')) this.reload(); };
+    const onPackage = uri => {
+      const fsPath = String(uri?.fsPath || '');
+      if (/[\\/](?:node_modules|\.git|\.next|\.turbo|\.cache)[\\/]/i.test(fsPath)) return;
+      this.reload();
+    };
     const command = (name, callback) => commands.registerCommand(`${VIEW_ID}.${name}`, node => this.guard(callback, node));
     return [
       window.createTreeView(VIEW_ID, { treeDataProvider: this }),
@@ -214,11 +218,19 @@ class NpmScripts {
   }
 
   pruneWorkspaceRuns() {
-    const dirs = new Set((this.vscode.workspace.workspaceFolders || []).map(folder => folder.uri.fsPath));
+    const normalize = value => {
+      const resolved = path.resolve(String(value || ''));
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    };
+    const dirs = (this.vscode.workspace.workspaceFolders || []).map(folder => normalize(folder.uri.fsPath));
     for (const [key, run] of this.runs) {
       if (run.running) continue;
-      const pkgDir = key.slice(0, key.indexOf('\0'));
-      const belongs = [...dirs].some(dir => pkgDir === dir || pkgDir.startsWith(dir + path.sep));
+      const sepIndex = key.indexOf('\0');
+      const pkgDir = normalize(sepIndex >= 0 ? key.slice(0, sepIndex) : key);
+      const belongs = dirs.some(dir => {
+        const rel = path.relative(dir, pkgDir);
+        return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+      });
       if (!belongs) {
         this.stopTracking(run);
         this.runs.delete(key);
@@ -468,7 +480,7 @@ class NpmScripts {
     run.url = url;
     this.stopTracking(run);
     this.changed();
-    this.announce(url);
+    void this.announce(url).catch(() => {});
   }
 
   watch(run, execution) {

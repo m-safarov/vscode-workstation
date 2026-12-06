@@ -119,21 +119,49 @@ function waitForEnd(window, terminal, execution, timeout, streamDone = null, str
 function collectOutput(execution, limit, onText = () => {}) {
   let text = '';
   let stopped = false;
+  let iterator = null;
+  let closed = false;
+  let wakeStop = null;
+  const stopSignal = new Promise(resolve => { wakeStop = resolve; });
+  const closeIterator = () => {
+    if (closed || !iterator) return;
+    closed = true;
+    const current = iterator;
+    iterator = null;
+    if (typeof current.return === 'function') {
+      try {
+        const res = current.return();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {}
+    }
+  };
   const stop = () => {
+    if (stopped) return;
     stopped = true;
     text = '';
+    closeIterator();
+    wakeStop?.({ done: true });
   };
   const done = (async () => {
     try {
-      for await (const data of execution.read()) {
-        if (stopped) break;
-        text = (text + data).slice(-limit);
+      const iterable = execution.read();
+      iterator = iterable?.[Symbol.asyncIterator]?.() || null;
+      if (!iterator) return;
+      while (!stopped) {
+        const current = iterator;
+        if (!current) break;
+        const next = await Promise.race([current.next(), stopSignal]);
+        if (!next || next.done || stopped) break;
+        text = (text + next.value).slice(-limit);
         if (onText(text) === false || stopped) {
           stopped = true;
           break;
         }
       }
-    } catch {}
+    } catch {} finally {
+      if (stopped) closeIterator();
+      else iterator = null;
+    }
   })();
   return { done, text: () => text, stop };
 }

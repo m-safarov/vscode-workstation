@@ -2,11 +2,16 @@
   "name": "aster-appearance",
   "displayName": "Aster Atelier",
   "publisher": "workstation",
-  "version": "2.1.4",
+  "version": "2.2.0",
   "description": "%description%",
   "license": "MIT",
   "engines": {
     "vscode": "^1.107.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
   },
   "categories": [
     "Themes"

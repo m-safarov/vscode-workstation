@@ -20,20 +20,25 @@ async function refresh(vscode) {
   let config = vscode.workspace.getConfiguration('reactSnippets.settings', null);
   if (config.get('importReactOnTop') !== false) return { status: 'override-preserved' };
   const file = path.join(extension.extensionPath, 'lib/snippets/generated.json');
-  function ready() {
-    const link = fs.lstatSync(file);
+  async function ready() {
+    const link = await fs.promises.lstat(file);
     if (link.isSymbolicLink() || link.size > 4 * 1024 * 1024) throw new Error('Unsafe React snippet cache');
-    const raw = fs.readFileSync(file, 'utf8');
+    if (readyCache && readyCache.file === file && readyCache.mtimeMs === link.mtimeMs && readyCache.size === link.size) {
+      return readyCache.value;
+    }
+    const raw = await fs.promises.readFile(file, 'utf8');
     if (readyCache && readyCache.file === file && readyCache.raw === raw) {
+      readyCache.mtimeMs = link.mtimeMs;
+      readyCache.size = link.size;
       return readyCache.value;
     }
     const snippets = Object.values(JSON.parse(raw));
     const value = ['rfc', 'rafce'].every(prefix => snippets.some(item => item.prefix === prefix && Array.isArray(item.body)
       && !/import\s+(?:\*\s+as\s+)?React\b[^\n]*from\s*["']react["']/.test(item.body.join('\n'))));
-    readyCache = { file, raw, value };
+    readyCache = { file, raw, mtimeMs: link.mtimeMs, size: link.size, value };
     return value;
   }
-  if (ready()) return { status: 'current', reloadWindowMayBeRequired: needsReload };
+  if (await ready()) return { status: 'current', reloadWindowMayBeRequired: needsReload };
   await extension.activate();
   config = vscode.workspace.getConfiguration('reactSnippets.settings', null);
   if (config.get('importReactOnTop') !== false) return { status: 'override-preserved' };
@@ -49,7 +54,7 @@ async function refresh(vscode) {
     await config.update(key, temporary, vscode.ConfigurationTarget.Global);
     const end = Date.now() + 5000;
     while (Date.now() < end) {
-      try { if (ready()) { needsReload = true; return { status: 'refreshed', reloadWindowMayBeRequired: true }; } } catch {}
+      try { if (await ready()) { needsReload = true; return { status: 'refreshed', reloadWindowMayBeRequired: true }; } } catch {}
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     return { status: 'reload-required', reason: 'Official React snippet regeneration did not finish; reload the window and recheck' };

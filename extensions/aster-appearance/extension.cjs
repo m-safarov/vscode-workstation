@@ -43,9 +43,18 @@ function builtinThemeOptions(extensions = vscode.extensions?.all || [], definiti
 }
 const nativeThemeOptions = extensions => builtinThemeOptions(extensions, STARTER_THEMES, true);
 const vscodeThemeOptions = extensions => builtinThemeOptions(extensions, EXTRA_THEMES);
+function findBuiltinOption(value, extensions = vscode.extensions?.all || []) {
+  if (typeof value !== 'string' || !value || value.startsWith(themes.PREFIX)) return undefined;
+  const def = [...STARTER_THEMES, ...EXTRA_THEMES].find(([label, , earlierId]) => label === value || earlierId === value);
+  if (!def) return undefined;
+  const [label, kind, earlierId] = def;
+  const ids = new Set(contributedThemes(extensions).map(theme => theme.id || theme.label));
+  const resolved = [label, earlierId].find(id => id && ids.has(id));
+  return resolved === value ? { label, value, kind, builtin: true } : undefined;
+}
 function themeOptions() {
   return [...nativeThemeOptions(), ...vscodeThemeOptions(),
-    ...themes.THEMES.map(theme => ({ label: theme.name, value: theme.name, kind: theme.type, builtin: false }))];
+    ...themes.PALETTE_META.map(theme => ({ label: theme.name, value: theme.name, kind: theme.type, builtin: false }))];
 }
 // The studio cards show each theme in its real colours; the IDE's theme files
 // are read once per session.
@@ -77,7 +86,8 @@ function currentTheme(get = read) {
 // The theme block lifts low-contrast colours and sets JSX accents. Personal rules follow it.
 const readableCache = new Map();
 function readableChanges(value, settings) {
-  const option = themeGallery().find(item => item.builtin && item.value === value);
+  if (typeof value !== 'string' || !value || value.startsWith(themes.PREFIX) || /high contrast/i.test(value)) return {};
+  const option = findBuiltinOption(value);
   if (!option || /high contrast/i.test(option.label)) return {};
   if (!readableCache.has(value)) {
     const native = swatches.builtinTheme(option, vscode.extensions?.all || []);
@@ -228,6 +238,14 @@ const WATCHED = {
   uiStyle: ['asterAppearance.uiFont', 'editor.fontFamily'],
   studio: SHARED,
 };
+const IMPORT_GRACE_MS = 250;
+function isImporting(importing, key) {
+  const until = importing.get(key);
+  if (until === undefined) return false;
+  if (Date.now() <= until) return true;
+  importing.delete(key);
+  return false;
+}
 function watchSettings(studio, importing) {
   const due = new Set();
   let timer;
@@ -240,7 +258,7 @@ function watchSettings(studio, importing) {
   }
   const listener = vscode.workspace.onDidChangeConfiguration(event => {
     for (const [job, keys] of Object.entries(WATCHED)) {
-      if (keys.some(key => event.affectsConfiguration(key) && !importing.has(key))) due.add(job);
+      if (keys.some(key => event.affectsConfiguration(key) && !isImporting(importing, key))) due.add(job);
     }
     if (!due.size) return;
     clearTimeout(timer);
@@ -277,11 +295,15 @@ async function transferAppearance(action, importing, studio) {
   if (!files?.length) return;
   const bytes = await vscode.workspace.fs.readFile(files[0]);
   const document = JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, ''));
+  const importedKeys = Object.keys(document?.settings || {});
   let count;
   try {
-    for (const key of Object.keys(document?.settings || {})) importing.add(key);
+    for (const key of importedKeys) importing.set(key, Infinity);
     count = await importAppearance(vscode, document);
-  } finally { importing.clear(); }
+  } finally {
+    const until = Date.now() + IMPORT_GRACE_MS;
+    for (const key of importedKeys) importing.set(key, until);
+  }
   if ('asterAppearance.uiFont' in document.settings || 'editor.fontFamily' in document.settings) writeUiStyle();
   await studio.update();
   return 'Оформление импортировано. Изменено настроек: ' + count + '.';
@@ -290,7 +312,7 @@ async function transferAppearance(action, importing, studio) {
 function activate(context) {
   const started = performance.now();
   let activationTiming = null;
-  const importing = new Set();
+  const importing = new Map();
   const transfer = action => enqueue(() => transferAppearance(action, importing, studio)).then(message => {
     if (message) void vscode.window.showInformationMessage(message);
   }).catch(error => vscode.window.showErrorMessage('Aster Atelier: ' + error.message));
@@ -311,15 +333,22 @@ function activate(context) {
     status.show();
     context.subscriptions.push(status);
   }
-  return enqueue(async () => {
-    const scope = await require('./profiles.cjs').ensureAllProfiles(vscode, context);
+  const scopeTask = require('./profiles.cjs').ensureAllProfiles(vscode, context).then(async scope => {
     await context.globalState.update('applicationScopeVerification', scope);
     if (scope.status !== 'application-scoped') console.warn('Aster Atelier: ' + scope.reason);
+    await studio.update();
+    return scope;
+  });
+  scopeTask.catch(() => {});
+  return enqueue(async () => {
     await syncTheme();
     await syncLook();
     writeUiStyle();
     await showStarterStudio(context, studio);
-  }).then(() => installBundledFonts(context).catch(error => console.warn('Aster Atelier fonts: ' + error.message)))
+  }).then(() => Promise.all([
+    scopeTask,
+    installBundledFonts(context).catch(error => console.warn('Aster Atelier fonts: ' + error.message)),
+  ]))
     .then(() => { activationTiming = { durationMs: Math.round(performance.now() - started), measuredAt: new Date().toISOString() }; })
     .catch(error => vscode.window.showErrorMessage('Aster Atelier: ' + error.message));
 }

@@ -157,7 +157,7 @@ test('Runtime inspection and the manual conflict command are read only and prese
     if (command === 'asterAppearance.lastActivationTiming') throw new Error('not available');
     assert.fail(command);
   };
-  watchEditorProfile(f.vscode, f.context, { appendLine(line) { f.output.push(line); }, show(preserveFocus) { assert.equal(preserveFocus, true); } }, { file: f.planFile });
+  watchEditorProfile(f.vscode, f.context, { appendLine(line) { f.output.push(line); }, show(preserveFocus) { assert.equal(preserveFocus, true); } }, { file: f.planFile, debounceMs: 25 });
   const { timings, ...commandResult } = await f.commands.get('workstationStability.inspectConflicts')();
   assert.deepEqual(commandResult, result);
   assert.deepEqual(timings['Git panel refresh'], git);
@@ -178,7 +178,7 @@ test('Conflict command opens the selected folder in a multi-root workspace', asy
   f.vscode.window.showQuickPick = async choices => choices.find(item => item.description === f.folders[1].file);
   f.vscode.workspace.openTextDocument = async uri => ({ uri });
   f.vscode.window.showTextDocument = async doc => { opened = doc.uri.fsPath; };
-  watchEditorProfile(f.vscode, f.context, { appendLine() {} }, { file: f.planFile });
+  watchEditorProfile(f.vscode, f.context, { appendLine() {} }, { file: f.planFile, debounceMs: 25 });
   t.after(() => f.context.subscriptions.forEach(item => item.dispose()));
   await f.commands.get('workstationStability.openConflict')();
   assert.equal(opened, f.folders[1].file);
@@ -200,7 +200,7 @@ test('Startup reports only inspected languages, then scans a newly opened langua
   const started = scan();
   watchEditorProfile(f.vscode, f.context, { appendLine(line) {
     if (line.startsWith('Editor profile: ')) resolveScan(JSON.parse(line.slice('Editor profile: '.length)));
-  } }, { file: f.planFile });
+  } }, { file: f.planFile, debounceMs: 25 });
   t.after(() => f.context.subscriptions.forEach(item => item.dispose()));
   assert.deepEqual((await started).checkedLanguages, [languages[0]]);
   assert.equal(planReads, 1);

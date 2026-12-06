@@ -176,3 +176,68 @@ test('Disabling calm quiet mode removes only its own color keys', async t => {
   await createExtension(vscode, context).ready();
   assert.deepEqual(settings, expected);
 });
+
+test('acquireInstallLock reclaims a stale dead-PID lock, blocks a live PID, and releases cleanly', t => {
+  const { acquireInstallLock } = require('../lib/installer.js');
+  const { env } = fixture(t);
+  const lockPath = path.join(env.workstationConfigDir, 'workstation-setup', 'install.lock');
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+
+  // Pick a guaranteed dead PID by verifying ESRCH before writing the stale lock.
+  let deadPid = 2147483000;
+  while (deadPid > 100000) {
+    try { process.kill(deadPid, 0); deadPid -= 1; } catch (error) { if (error.code === 'ESRCH') break; deadPid -= 1; }
+  }
+  fs.writeFileSync(lockPath, JSON.stringify({ pid: deadPid, started: '2026-01-01T00:00:00.000Z' }));
+
+  const lease = acquireInstallLock(lockPath);
+  t.after(() => lease.release());
+  const current = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  assert.equal(current.pid, process.pid, 'stale dead-PID lock is reclaimed by current process');
+
+  assert.throws(() => acquireInstallLock(lockPath), /Another setup is running/,
+    'active live-PID lock rejects concurrent acquisition');
+
+  lease.release();
+  assert.equal(fs.existsSync(lockPath), false, 'releasing lock removes the lock file');
+});
+
+test('ensureAgentBrowser caches verified binary fingerprint and re-verifies when binary changes', t => {
+  const { ensureAgentBrowser } = require('../lib/installer.js');
+  const { env } = fixture(t);
+  const chromePath = path.join(env.programFiles, 'Google/Chrome/Application/chrome.exe');
+  fs.mkdirSync(path.dirname(chromePath), { recursive: true });
+  fs.writeFileSync(chromePath, 'chrome-v1');
+
+  const commands = [];
+  const run = command => {
+    commands.push(command);
+    if (command === 'agent-browser --version') return 'agent-browser 0.38.1\n';
+    if (command.includes(' wait --fn')) return JSON.stringify({ success: true, data: { result: true } });
+    if (command.endsWith(' open about:blank')) return JSON.stringify({ success: true, data: { url: 'about:blank' } });
+    if (command.endsWith(' close')) return JSON.stringify({ success: true });
+    return '';
+  };
+
+  const first = ensureAgentBrowser({ envPaths: env, version: '0.38.1', run, log() {} });
+  assert.equal(first.verified, true);
+  assert.ok(commands.some(c => c.endsWith(' open about:blank')), 'first run verifies headless browser');
+  const stampFile = path.join(env.workstationConfigDir, 'workstation-setup', 'browser-runtime-verified.json');
+  assert.equal(fs.existsSync(stampFile), true, 'verified fingerprint stamp is persisted');
+
+  commands.length = 0;
+  const second = ensureAgentBrowser({ envPaths: env, version: '0.38.1', run, log() {} });
+  assert.equal(second.verified, true);
+  assert.equal(second.cached, true);
+  assert.equal(commands.some(c => c.endsWith(' open about:blank')), false,
+    'unchanged binary skips headless Chromium relaunch');
+
+  // Modify binary size/mtime -> must invalidate stamp cache and re-verify
+  fs.writeFileSync(chromePath, 'chrome-v2-upgraded-binary');
+  commands.length = 0;
+  const third = ensureAgentBrowser({ envPaths: env, version: '0.38.1', run, log() {} });
+  assert.equal(third.verified, true);
+  assert.equal(third.cached, undefined);
+  assert.ok(commands.some(c => c.endsWith(' open about:blank')),
+    'changed binary invalidates stamp cache and re-verifies');
+});

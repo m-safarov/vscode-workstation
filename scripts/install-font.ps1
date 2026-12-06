@@ -6,7 +6,7 @@
 #    added by Aster Atelier or a personal copy - is kept, so the family never appears twice.
 #  -Stage <folder>: the verified Aster-*.ttf files lib/font.js staged for the other Aster Atelier families.
 # The files keep the names Aster Atelier gives them in %LOCALAPPDATA%\Microsoft\Windows\Fonts and HKCU.
-param([string]$ManifestPath = '', [string]$Stage = '', [string]$ErrorReportPath = '')
+param([string]$ManifestPath = '', [string]$Stage = '', [string]$Stages = '', [string]$ErrorReportPath = '')
 
 $ErrorActionPreference = 'Stop'
 $step = 'Start'
@@ -28,6 +28,10 @@ function Install-Fonts([string]$Directory) {
 }
 
 try {
+    if ($Stages) {
+        foreach ($dir in ($Stages -split '\|')) { if ($dir) { Install-Fonts $dir } }
+        exit 0
+    }
     if ($Stage) { Install-Fonts $Stage; exit 0 }
     if (-not $ManifestPath) { throw 'Pass -ManifestPath or -Stage' }
     $step = 'Read font manifest'

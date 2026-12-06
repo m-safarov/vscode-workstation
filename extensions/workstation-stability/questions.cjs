@@ -32,23 +32,26 @@ async function askQuestions(vscode, questions) {
   return { cancelled: false, answers, text, delivery: 'clipboard' };
 }
 
-function registerQuestions(vscode, context) {
-  context.subscriptions.push(vscode.commands.registerCommand('workstationStability.questions', async questions => {
-    try {
-      if (!questions) {
-        const input = await vscode.window.showInputBox({ title: 'Workstation: вопросы задачи',
-          prompt: 'Вставь JSON: [{"title":"Вопрос","options":["Вариант 1","Вариант 2","Вариант 3"]}]', ignoreFocusOut: true });
-        if (input === undefined) return { cancelled: true, answers: [] };
-        questions = JSON.parse(input);
-      }
-      const result = await askQuestions(vscode, questions);
-      if (!result.cancelled) await vscode.window.showInformationMessage('Ответы скопированы. Вставь их в текущий Gemini-чат и отправь.');
-      return result;
-    } catch (error) {
-      await vscode.window.showErrorMessage('Workstation questions: ' + error.message);
-      return { cancelled: true, answers: [], error: error.message };
+async function runQuestionsCommand(vscode, questions) {
+  try {
+    if (!questions) {
+      const input = await vscode.window.showInputBox({ title: 'Workstation: вопросы задачи',
+        prompt: 'Вставь JSON: [{"title":"Вопрос","options":["Вариант 1","Вариант 2","Вариант 3"]}]', ignoreFocusOut: true });
+      if (input === undefined) return { cancelled: true, answers: [] };
+      questions = JSON.parse(input);
     }
-  }));
+    const result = await askQuestions(vscode, questions);
+    if (!result.cancelled) await vscode.window.showInformationMessage('Ответы скопированы. Вставь их в текущий Gemini-чат и отправь.');
+    return result;
+  } catch (error) {
+    await vscode.window.showErrorMessage('Workstation questions: ' + error.message);
+    return { cancelled: true, answers: [], error: error.message };
+  }
 }
 
-module.exports = { askQuestions, registerQuestions };
+function registerQuestions(vscode, context) {
+  context.subscriptions.push(vscode.commands.registerCommand('workstationStability.questions', questions =>
+    runQuestionsCommand(vscode, questions)));
+}
+
+module.exports = { askQuestions, registerQuestions, runQuestionsCommand };

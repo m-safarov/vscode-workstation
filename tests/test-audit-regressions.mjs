@@ -49,7 +49,10 @@ test('npm packaging excludes installed MCP dependencies while retaining their pi
   assert.ok(npmCli, 'The required npm CLI must be available');
   const output = execFileSync(process.execPath, [npmCli, 'pack', '--dry-run', '--json', '--cache', path.join(f.base, 'npm-cache')],
     { cwd: source, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
-  const files = JSON.parse(output)[0].files.map(file => file.path);
+  const parsed = JSON.parse(output);
+  const packInfo = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
+  assert.ok(Array.isArray(packInfo?.files), 'npm pack --dry-run --json must report packed files');
+  const files = packInfo.files.map(file => file.path);
   assert.ok(!files.some(file => file.includes('node_modules/')), 'Nested dependency tree must not be included');
   for (const file of ['package.json', 'package-lock.json']) assert.ok(files.includes('resources/mcp-runtime/' + file));
 });
@@ -180,7 +183,9 @@ test('Backup restores nested personal rules and rejects untrusted absent-file ta
 
 test('A successful empty extension inventory is valid for a new IDE profile', t => {
   const f = fixture(t), cli = fakeInventory(f, []);
-  assert.deepEqual(require('../lib/extensions').getInstalledExtensions(cli, { strict: true }), []);
+  const waits = [];
+  assert.deepEqual(require('../lib/extensions').getInstalledExtensions(cli, { strict: true, sleep: ms => waits.push(ms) }), []);
+  assert.deepEqual(waits, [500, 500]);
 });
 
 test('Gallery dry-run works without probing or launching an installed IDE', () => {

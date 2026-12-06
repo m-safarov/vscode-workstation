@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-Docker, zero-dependency GitHub MCP server for Antigravity Workstation.
+// Zero-Docker, zero-dependency GitHub MCP server for VS Code Workstation.
 // Reads the OAuth token strictly at runtime from Windows Credential Manager
 // via official GitHub CLI (`gh auth token -h github.com`) or GITHUB_TOKEN/GH_TOKEN.
 // Never stores plaintext tokens on disk and never prints credentials.
