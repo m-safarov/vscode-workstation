@@ -958,6 +958,68 @@ function Find-GitHubCli {
     return ''
 }
 
+function Get-GitHubCliReleaseTag {
+    # The release page redirects to the newest tag; this avoids the rate-limited API.
+    Enable-Tls12
+    $response = $null
+    try {
+        $request = [Net.HttpWebRequest]::Create('https://github.com/cli/cli/releases/latest')
+        $request.Method = 'HEAD'
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 30000
+        $request.UserAgent = $StagingOwner
+        $response = $request.GetResponse()
+        $location = [string]$response.Headers['Location']
+        if ($location -match '/releases/tag/(v\d+\.\d+\.\d+)$') { return $Matches[1] }
+    } catch { } finally { if ($response) { $response.Close() } }
+    try {
+        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/cli/cli/releases/latest' -Headers @{ 'User-Agent' = $StagingOwner } -TimeoutSec 30 -UseBasicParsing
+        if ([string]$release.tag_name -match '^v\d+\.\d+\.\d+$') { return [string]$release.tag_name }
+    } catch { }
+    return ''
+}
+
+function Install-GitHubCliFromRelease {
+    # Without winget, install the official GitHub CLI release zip for this user only.
+    # The archive must match the SHA-256 that the same GitHub release publishes.
+    $tag = Get-GitHubCliReleaseTag
+    if (-not $tag) { throw 'winget is unavailable and the latest GitHub CLI release could not be found. Check the internet connection and run the same command again.' }
+    $version = $tag.Substring(1)
+    $ghArch = if ($script:arch -eq 'arm64') { 'arm64' } else { 'amd64' }
+    $asset = "gh_$($version)_windows_$ghArch.zip"
+    $releaseUrl = "https://github.com/cli/cli/releases/download/$tag"
+    $targetDir = Join-Path $env:LOCALAPPDATA 'Programs\GitHub CLI'
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('workstation-gh-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($work) | Out-Null
+    try {
+        Write-Line "  winget is unavailable; installing GitHub CLI $version from the official GitHub release..."
+        $sums = Join-Path $work 'checksums.txt'
+        $zipPath = Join-Path $work $asset
+        $null = Invoke-StreamDownload "$releaseUrl/gh_$($version)_checksums.txt" $sums 'GitHub CLI checksums'
+        $null = Invoke-StreamDownload "$releaseUrl/$asset" $zipPath "GitHub CLI $version"
+        $expected = ''
+        foreach ($line in [IO.File]::ReadAllLines($sums)) {
+            if ($line -match ('^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($asset) + '\s*$')) { $expected = $Matches[1].ToLowerInvariant() }
+        }
+        $actual = (Get-SourceHash $zipPath).Replace('-', '').ToLowerInvariant()
+        if (-not $expected -or $actual -ne $expected) { throw "GitHub CLI $version download failed SHA-256 verification; nothing was installed." }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+        try {
+            $entry = @($archive.Entries | Where-Object { $_.FullName -eq 'bin/gh.exe' }) | Select-Object -First 1
+            if (-not $entry) { throw "GitHub CLI $version archive has no bin/gh.exe; nothing was installed." }
+            [IO.Directory]::CreateDirectory($targetDir) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $targetDir 'gh.exe'), $true)
+        } finally {
+            $archive.Dispose()
+        }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (-not (@($env:Path -split ';') | Where-Object { $_.Trim().TrimEnd('\') -ieq $targetDir })) { $env:Path = $targetDir + ';' + $env:Path }
+    Write-Ok "GitHub CLI $version installed in $targetDir (SHA-256 verified)."
+}
+
 function Parse-GitHubIdentityJson([string]$JsonText) {
     if ([string]::IsNullOrWhiteSpace($JsonText)) { return $null }
     try {
@@ -1099,7 +1161,8 @@ function Select-GitHubAccountAction([psobject]$Identity) {
 function Connect-GitHubOnce {
     $gh = Find-GitHubCli
     if (-not $gh) {
-        Install-Prerequisite 'GitHub.cli'
+        if (Get-Command winget.exe -ErrorAction SilentlyContinue) { Install-Prerequisite 'GitHub.cli' }
+        else { Install-GitHubCliFromRelease }
         $gh = Find-GitHubCli
         if (-not $gh) { throw 'GitHub CLI is unavailable after installation.' }
     }

@@ -320,6 +320,77 @@ try {
             Assert-True ($replacement.login -eq 'other-user' -and $replacement.email -eq '23+other-user@users.noreply.github.com') 'A changed account must replace the metadata safely'
         } finally { $env:USERPROFILE = $savedUserProfile }
     }
+
+    # Without winget, GitHub CLI comes from the official release zip after a SHA-256 check.
+    $ghReleaseFunctions = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        @('Install-GitHubCliFromRelease', 'Get-GitHubCliReleaseTag', 'Get-SourceHash') -contains $_.Name })
+    Assert-True ($ghReleaseFunctions.Count -eq 3) 'Bootstrap must define Install-GitHubCliFromRelease, Get-GitHubCliReleaseTag and Get-SourceHash'
+    $fallbackProbe = @{ Installed = $false; Release = 0; Winget = 0 }
+    $fallbackAccount = & {
+        foreach ($function in $githubFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }
+        function Find-GitHubCli { if ($fallbackProbe.Installed) { 'Invoke-FixtureGitHub' } else { '' } }
+        function Get-Command { param([string]$Name, [object]$ErrorAction) $null }
+        function Install-Prerequisite { param([string]$Id) $fallbackProbe.Winget = $fallbackProbe.Winget + 1 }
+        function Install-GitHubCliFromRelease { $fallbackProbe.Release = $fallbackProbe.Release + 1; $fallbackProbe.Installed = $true }
+        function Test-InteractiveHost { $false }
+        function Write-Line {}
+        function Write-Ok {}
+        function Invoke-FixtureGitHub { $global:LASTEXITCODE = 0 }
+        function Invoke-NativeStdout($File, $Arguments) { @{ Text = '{"id":42,"login":"fixture-user","name":"Fixture User"}' } }
+        function Invoke-Native($File, $Arguments) { @{ Code = 0 } }
+        Connect-GitHubOnce
+    }
+    Assert-True ($fallbackProbe.Release -eq 1 -and $fallbackProbe.Winget -eq 0) 'Without winget, setup must install GitHub CLI from the official release instead of stopping'
+    Assert-True ($fallbackAccount.login -eq 'fixture-user') 'After the release install, setup must connect the GitHub account'
+
+    $ghFixtureRoot = Join-Path $testRoot 'gh release'
+    [IO.Directory]::CreateDirectory($ghFixtureRoot) | Out-Null
+    $ghFixtureZip = Join-Path $ghFixtureRoot 'fixture.zip'
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zipStream = [IO.File]::Open($ghFixtureZip, [IO.FileMode]::Create)
+    try {
+        $zipArchive = New-Object IO.Compression.ZipArchive($zipStream, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $writer = New-Object IO.StreamWriter($zipArchive.CreateEntry('bin/gh.exe').Open())
+            try { $writer.Write('fixture gh executable') } finally { $writer.Dispose() }
+            $writer = New-Object IO.StreamWriter($zipArchive.CreateEntry('LICENSE').Open())
+            try { $writer.Write('fixture license') } finally { $writer.Dispose() }
+        } finally { $zipArchive.Dispose() }
+    } finally { $zipStream.Dispose() }
+    foreach ($releaseCase in @(@{ Name = 'verified'; Valid = $true }, @{ Name = 'tampered'; Valid = $false })) {
+        $localAppData = Join-Path $ghFixtureRoot ('LocalAppData ' + $releaseCase.Name)
+        $installedGh = Join-Path $localAppData 'Programs\GitHub CLI\gh.exe'
+        $releaseResult = & {
+            foreach ($function in $ghReleaseFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }
+            function Get-GitHubCliReleaseTag { 'v9.8.7' }
+            function Write-Line {}
+            function Write-Ok {}
+            function Invoke-StreamDownload([string]$Url, [string]$Destination, [string]$ItemLabel) {
+                if ($Url -like '*/gh_9.8.7_checksums.txt') {
+                    $hash = (Get-SourceHash $ghFixtureZip).Replace('-', '').ToLowerInvariant()
+                    if (-not $releaseCase.Valid) { $hash = '0' * 64 }
+                    [IO.File]::WriteAllText($Destination, "$hash  gh_9.8.7_windows_amd64.zip`n$('1' * 64)  gh_9.8.7_windows_arm64.zip`n")
+                } elseif ($Url -like '*/v9.8.7/gh_9.8.7_windows_amd64.zip') {
+                    Copy-Item -LiteralPath $ghFixtureZip -Destination $Destination
+                } else { throw "Unexpected download: $Url" }
+            }
+            $savedLocalAppData = $env:LOCALAPPDATA
+            $savedPath = $env:Path
+            $savedArch = $script:arch
+            try {
+                $env:LOCALAPPDATA = $localAppData
+                $script:arch = 'x64'
+                try { Install-GitHubCliFromRelease; 'installed' } catch { $_.Exception.Message }
+            } finally { $env:LOCALAPPDATA = $savedLocalAppData; $env:Path = $savedPath; $script:arch = $savedArch }
+        }
+        if ($releaseCase.Valid) {
+            Assert-True ($releaseResult -eq 'installed') "A verified GitHub CLI release must install; got: $releaseResult"
+            Assert-True ((Test-Path -LiteralPath $installedGh -PathType Leaf) -and [IO.File]::ReadAllText($installedGh) -eq 'fixture gh executable') 'gh.exe must land where setup and Git Branch Panel look for GitHub CLI'
+        } else {
+            Assert-True ($releaseResult -match 'SHA-256') "A tampered GitHub CLI download must be refused; got: $releaseResult"
+            Assert-True (-not (Test-Path -LiteralPath $installedGh)) 'A tampered GitHub CLI download must not leave gh.exe behind'
+        }
+    }
     $bootstrapFunction = $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Invoke-Bootstrap' }
     Assert-True ($bootstrapFunction.Extent.Text.IndexOf('Connect-GitHubOnce') -lt $bootstrapFunction.Extent.Text.IndexOf('Sync-Source')) 'GitHub sign-in must run before downloading the workstation source'
 
