@@ -3,7 +3,7 @@
   "displayName": "Workstation Stability",
   "description": "Применяет профиль редактора и проверяет конфликты настроек.",
   "publisher": "workstation",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "engines": {
     "vscode": "^1.107.0"
   },

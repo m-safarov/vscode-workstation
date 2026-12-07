@@ -70,6 +70,8 @@ test('Installation persists library IntelliSense, manual formatting and autosave
     }
     assert.equal(settings['editor.suggest.matchOnWordStartOnly'], true);
     assert.equal(settings['editor.suggest.localityBonus'], true);
+    assert.equal(settings['editor.suggest.shareSuggestSelections'], true);
+    assert.equal(settings['editor.suggestSelection'], 'recentlyUsedByPrefix');
     for (const lang of ['javascript', 'javascriptreact', 'typescript', 'typescriptreact']) {
         assert.equal(settings['[' + lang + ']']['editor.snippetSuggestions'], 'inline');
         assert.equal(settings['[' + lang + ']']['editor.acceptSuggestionOnEnter'], 'on');

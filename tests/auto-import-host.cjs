@@ -119,6 +119,14 @@ async function run() {
     await vscode.commands.executeCommand('leaveSnippet');
     await vscode.commands.executeCommand('hideSuggestWidget');
     report('node.mjs: log snippet ranks #1 without mid-word DOM noise and Enter expands console.log()');
+    const pbkdfDoc = await open('node.mjs', 'pbkdf2Sync("secret", "salt", 1_000_000, 64, "sha512")');
+    vscode.window.activeTextEditor.selection = new vscode.Selection(1, 'pbkdf2Sync'.length, 1, 'pbkdf2Sync'.length);
+    await accept('pbkdf2Sync', 'node:crypto');
+    await waitFor(() => /^import\s*\{\s*pbkdf2Sync\s*\}\s*from\s*["']node:crypto["']/m.test(pbkdfDoc.getText()),
+      'Enter inserts node:crypto import for pbkdf2Sync', 8000);
+    assert.ok(pbkdfDoc.getText().includes('pbkdf2Sync("secret", "salt", 1_000_000, 64, "sha512")'),
+      'Existing pbkdf2Sync call remains intact after auto-import');
+    report('node.mjs: Ctrl+Space and Enter auto-imported pbkdf2Sync from node:crypto');
     const missing = await open('missing.tsx', 'export const schema = z.object({})');
     await waitFor(() => vscode.languages.getDiagnostics(missing.uri).some(item =>
       (item.code?.value || item.code) === 2304), 'TypeScript flags unresolved z');

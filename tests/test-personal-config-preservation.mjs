@@ -262,9 +262,11 @@ test('Language blocks drop the values earlier setups repeated there while person
   }
   const migratedFromLegacyBottom = mergeSettings({
     'editor.suggest.matchOnWordStartOnly': false,
+    'editor.suggestSelection': 'first',
     '[javascript]': { 'editor.snippetSuggestions': 'bottom', 'editor.tabSize': 4 },
   }, managed);
   assert.equal(migratedFromLegacyBottom['editor.suggest.matchOnWordStartOnly'], true, 'ordinary update migrates legacy matchOnWordStartOnly=false to true');
+  assert.equal(migratedFromLegacyBottom['editor.suggestSelection'], 'recentlyUsedByPrefix', 'ordinary update migrates legacy suggestSelection=first to recentlyUsedByPrefix');
   assert.equal(migratedFromLegacyBottom['[javascript]']['editor.snippetSuggestions'], 'inline', 'ordinary update migrates legacy JS bottom snippetSuggestions to inline');
   assert.equal(migratedFromLegacyBottom['[javascript]']['editor.tabSize'], 4, 'ordinary update still preserves unrelated personal language tabSize');
 

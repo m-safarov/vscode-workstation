@@ -76,6 +76,7 @@
   "editor.acceptSuggestionOnEnter": "smart",
   "editor.suggest.matchOnWordStartOnly": true,
   "editor.suggest.localityBonus": true,
+  "editor.suggest.shareSuggestSelections": true,
   "editor.suggest.showWords": false,
   "editor.suggest.showMethods": true,
   "editor.suggest.showFunctions": true,
@@ -421,7 +422,7 @@
     "**/.cache/**",
     "**/coverage/**"
   ],
-  "editor.suggestSelection": "first",
+  "editor.suggestSelection": "recentlyUsedByPrefix",
   "editor.minimap.enabled": false,
   "editor.smoothScrolling": true,
   "workbench.list.smoothScrolling": true,

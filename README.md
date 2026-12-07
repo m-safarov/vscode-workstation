@@ -1,8 +1,8 @@
 # VS Code Workstation
 
-Профиль Visual Studio Code Stable (v4.1.1) для Windows 10/11 и macOS под проекты на React, Next.js, TypeScript, Node.js и Tailwind CSS. В комплект входят **Git Branch Panel**, **Aster Atelier**, **Workstation Stability**, **Calm TypeScript** и расширения из Visual Studio Marketplace.
+Профиль Visual Studio Code Stable (v4.1.2) для Windows 10/11 и macOS под проекты на React, Next.js, TypeScript, Node.js и Tailwind CSS. В комплект входят **Git Branch Panel**, **Aster Atelier**, **Workstation Stability**, **Calm TypeScript** и расширения из Visual Studio Marketplace.
 
-[Установка на Windows](#две-команды-powershell) · [Установка на MacBook с AI-агентом](#macbook--установка-с-ai-агентом) · [Что нового в 4.1.1](#что-нового-в-411)
+[Установка на Windows](#две-команды-powershell) · [Установка на MacBook с AI-агентом](#macbook--установка-с-ai-агентом) · [Что нового в 4.1.2](#что-нового-в-412)
 
 ## Две команды PowerShell
 
@@ -89,9 +89,9 @@ https://github.com/m-safarov/vscode-workstation
 
 Настройки macOS применяет `scripts/macos-setup.cjs`. Установку инструментов и расширений выполняет агент. Подтверждение входа остаётся за пользователем. [VS Code для macOS](https://code.visualstudio.com/docs/setup/mac) · [Вход в GitHub CLI](https://cli.github.com/manual/gh_auth_login)
 
-## Что нового в 4.1.1
+## Что нового в 4.1.2
 
-- **Сниппеты `log`/`clg`/`rfc`/`rafce` и автоимпорт для Node.js, JS, TS и React вверху подсказок без лишнего шума:** для `[javascript]`, `[javascriptreact]`, `[typescript]` и `[typescriptreact]` включён режим `"editor.snippetSuggestions": "inline"`, а глобально — `"editor.suggest.matchOnWordStartOnly": true` и `"editor.suggest.localityBonus": true`. Теперь `log` (`console.log()`), `clg`, `rfc`/`rafce` и автоимпорты из `zod`, `react`, локальных файлов и других языков ранжируются наверху вместе, без подмешивания случайных DOM-идентификаторов по середине слова, при полном сохранении нативных настроек каждого языка.
+- **Часто используемые подсказки и встроенный автоимпорт Node.js без лишней настройки:** для `[javascript]`, `[javascriptreact]`, `[typescript]` и `[typescriptreact]` включён режим `"editor.snippetSuggestions": "inline"`, а глобально — `"editor.suggest.matchOnWordStartOnly": true`, `"editor.suggest.localityBonus": true`, `"editor.suggestSelection": "recentlyUsedByPrefix"` и `"editor.suggest.shareSuggestSelections": true`. Браузерные и Node.js API, сниппеты (`log`/`clg`/`rfc`/`rafce`) и автоимпорты (`zod`, `react`, локальные файлы) остаются полностью доступными, а чаще всего выбираемые варианты запоминаются между проектами и автоматически оказываются сверху. Дополнительно **Workstation Stability** даёт готовый автоимпорт и подсказки встроенных модулей Node.js (`pbkdf2Sync` из `node:crypto`, `readFileSync` из `node:fs`, `process.`, `Buffer.`, `node:*`) даже в обычных папках без `@types/node` и автоматически уступает нативному TypeScript, когда `@types/node` установлен.
 - **Настройки применяются сразу после перезапуска без «Разрешить» и Ограниченного режима:** `security.workspace.trust.enabled: false` и поддержка untrusted workspaces во всех четырёх локальных расширениях (`Workstation Stability`, `Aster Atelier`, `Calm TypeScript`, `Git Branch Panel`) гарантируют, что темы, шрифты, форматирование, диагностика и Google Chat работают сразу при открытии VS Code и никогда не пропадают после рестарта.
 - **Тихий Vitest и YAML без лишних окон:** расширение Vitest автоматически обнаруживает и запускает тесты в проектах с установленным `vitest`, но полностью молчит в обычных Vite- и не-Vitest-папках (без уведомлений `Vitest not found`). Отдельная телеметрия Red Hat YAML и crash reporter отключены.
 - **Подключение вашего GitHub-аккаунта первым шагом:** `bootstrap.ps1`, CLI-установщик и `scripts/macos-setup.cjs` проверяют/подключают **ваш** аккаунт через `GitHub CLI` (`gh`), проверяют нужные права токена и сразу синхронизируют глобального автора Git (и обновляют его при переключении аккаунта).

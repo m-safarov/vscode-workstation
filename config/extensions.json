@@ -162,7 +162,7 @@
   {
     "id": "workstation.stability-helper",
     "name": "Workstation Stability",
-    "version": "1.8.1",
+    "version": "1.8.2",
     "description": "Applies and checks the managed editor profile and opens the official Google chat in the Secondary Side Bar.",
     "category": "Other",
     "source": "local-vsix"

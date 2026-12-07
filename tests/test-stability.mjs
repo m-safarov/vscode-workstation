@@ -672,3 +672,172 @@ test('The skill inventory contains only the active workstation skills', () => {
     'workstation-frontend-mentor', 'workstation-practice']);
 });
 
+test('Built-in Node.js IntelliSense provides auto-imports, member access, module specifiers, Quick Fix, and yields to @types/node', t => {
+  const { registerImportSuggestions, _nodeInternals } = require('../extensions/workstation-stability/import-suggestions.cjs');
+  _nodeInternals.clearNodeCaches();
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workstation-node-intelli-'));
+  t.after(() => {
+    _nodeInternals.clearNodeCaches();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  class Position {
+    constructor(line, character) { this.line = line; this.character = character; }
+    translate(dl = 0, dc = 0) { return new Position(this.line + dl, this.character + dc); }
+    isBeforeOrEqual(other) { return this.line < other.line || (this.line === other.line && this.character <= other.character); }
+  }
+  class Range {
+    constructor(start, end) { this.start = start; this.end = end; }
+  }
+  class CompletionItem {
+    constructor(label, kind) { this.label = label; this.kind = kind; }
+  }
+  class CodeAction {
+    constructor(title, kind) { this.title = title; this.kind = kind; }
+  }
+  class WorkspaceEdit {
+    constructor() { this._edits = new Map(); }
+    set(uri, edits) { this._edits.set(uri, edits); }
+  }
+  const TextEdit = { insert: (pos, newText) => ({ pos, newText }) };
+
+  const providers = [];
+  const codeActionProviders = [];
+  const configValues = {};
+  const vscodeMock = {
+    Position, Range, CompletionItem, CodeAction, WorkspaceEdit, TextEdit,
+    CompletionItemKind: { Module: 9, Class: 7, Function: 3, Method: 2, Constant: 21, Property: 10, Variable: 6, Reference: 18 },
+    CodeActionKind: { QuickFix: { value: 'quickfix' } },
+    workspace: {
+      getConfiguration(section) {
+        return { get(key, fallback) { return configValues[section + '.' + key] ?? fallback; } };
+      },
+    },
+    languages: {
+      registerCompletionItemProvider(_langs, provider) { providers.push(provider); return { dispose() {} }; },
+      registerCodeActionsProvider(_langs, provider) { codeActionProviders.push(provider); return { dispose() {} }; },
+      getDiagnostics() { return []; },
+    },
+  };
+  const context = { subscriptions: [] };
+  registerImportSuggestions(vscodeMock, context);
+  assert.equal(providers.length, 2);
+  assert.equal(codeActionProviders.length, 1);
+  const nodeCompletion = providers[1];
+  const nodeActions = codeActionProviders[0];
+
+  function makeDoc(fsPath, text, languageId = 'javascript') {
+    const lines = text.split('\n');
+    const offsets = [];
+    let acc = 0;
+    for (const line of lines) { offsets.push(acc); acc += line.length + 1; }
+    return {
+      fileName: fsPath,
+      uri: { scheme: 'file', fsPath, toString: () => 'file://' + fsPath },
+      languageId,
+      lineCount: lines.length,
+      getText(r) {
+        if (!r) return text;
+        return text.slice(this.offsetAt(r.start), this.offsetAt(r.end));
+      },
+      lineAt(n) {
+        const lineText = lines[n];
+        return { text: lineText, range: new Range(new Position(n, 0), new Position(n, lineText.length)) };
+      },
+      offsetAt(pos) { return (offsets[pos.line] || 0) + pos.character; },
+      positionAt(offset) {
+        for (let i = lines.length - 1; i >= 0; i--) {
+          if (offset >= offsets[i]) return new Position(i, offset - offsets[i]);
+        }
+        return new Position(0, 0);
+      },
+      getWordRangeAtPosition(pos, pattern = /[$\p{ID_Continue}]+/u) {
+        const lineText = lines[pos.line] || '';
+        const re = new RegExp(pattern.source, 'gu');
+        for (const m of lineText.matchAll(re)) {
+          if (pos.character >= m.index && pos.character <= m.index + m[0].length) {
+            return new Range(new Position(pos.line, m.index), new Position(pos.line, m.index + m[0].length));
+          }
+        }
+        return undefined;
+      },
+    };
+  }
+  function applyTextEdit(text, doc, edit) {
+    const off = doc.offsetAt(edit.pos);
+    return text.slice(0, off) + edit.newText + text.slice(off);
+  }
+
+  // 1. Bare partial and exact cursor before '(' in node.mjs
+  const nodeFile = path.join(base, 'plain', 'node.mjs');
+  fs.mkdirSync(path.dirname(nodeFile), { recursive: true });
+  const partialDoc = makeDoc(nodeFile, 'pbkd');
+  const partialItems = nodeCompletion.provideCompletionItems(partialDoc, new Position(0, 4));
+  const pbkItem = partialItems.find(i => i.label.label === 'pbkdf2Sync');
+  assert.ok(pbkItem, 'pbkd suggests pbkdf2Sync');
+  assert.equal(pbkItem.label.description, 'node:crypto');
+  assert.equal(applyTextEdit('pbkd', partialDoc, pbkItem.additionalTextEdits[0]), 'import { pbkdf2Sync } from "node:crypto"\npbkd');
+
+  const callText = 'setTimeout(() => {\n  pbkdf2Sync("secret", "salt", 1_000_000, 64, "sha512")\n}, 1000)';
+  const callDoc = makeDoc(nodeFile, callText);
+  const callItems = nodeCompletion.provideCompletionItems(callDoc, new Position(1, '  pbkdf2Sync'.length));
+  const exactPbk = callItems.find(i => i.label.label === 'pbkdf2Sync');
+  assert.ok(exactPbk, 'exact pbkdf2Sync before "(" offers auto-import');
+  assert.equal(applyTextEdit(callText, callDoc, exactPbk.additionalTextEdits[0]),
+    'import { pbkdf2Sync } from "node:crypto"\n' + callText);
+
+  // 2. Second import from node:crypto merges cleanly into existing named import
+  const mergedText = 'import { pbkdf2Sync } from "node:crypto"\nrandomBytes(16)';
+  const mergedDoc = makeDoc(nodeFile, mergedText);
+  const randomItem = nodeCompletion.provideCompletionItems(mergedDoc, new Position(1, 'randomBytes'.length))
+    .find(i => i.label.label === 'randomBytes');
+  assert.ok(randomItem);
+  assert.equal(applyTextEdit(mergedText, mergedDoc, randomItem.additionalTextEdits[0]),
+    'import { pbkdf2Sync, randomBytes } from "node:crypto"\nrandomBytes(16)');
+
+  // 3. CommonJS .cjs inserts const { readFileSync } = require("node:fs")
+  const cjsFile = path.join(base, 'plain', 'script.cjs');
+  const cjsDoc = makeDoc(cjsFile, 'readFileS');
+  const readSyncItem = nodeCompletion.provideCompletionItems(cjsDoc, new Position(0, 'readFileS'.length))
+    .find(i => i.label.label === 'readFileSync');
+  assert.ok(readSyncItem);
+  assert.equal(applyTextEdit('readFileS', cjsDoc, readSyncItem.additionalTextEdits[0]),
+    'const { readFileSync } = require("node:fs")\nreadFileS');
+
+  // 4. Member completions on crypto., fs., process., Buffer.
+  const memberText = 'import crypto from "node:crypto"\nconst fs = require("node:fs")\ncrypto.\nfs.\nprocess.\nBuffer.';
+  const memberDoc = makeDoc(nodeFile, memberText);
+  assert.ok(nodeCompletion.provideCompletionItems(memberDoc, new Position(2, 'crypto.'.length)).some(i => i.label === 'pbkdf2Sync'));
+  assert.ok(nodeCompletion.provideCompletionItems(memberDoc, new Position(3, 'fs.'.length)).some(i => i.label === 'readFileSync'));
+  assert.ok(nodeCompletion.provideCompletionItems(memberDoc, new Position(4, 'process.'.length)).some(i => i.label === 'env'));
+  assert.ok(nodeCompletion.provideCompletionItems(memberDoc, new Position(5, 'Buffer.'.length)).some(i => i.label === 'from'));
+
+  // 5. Module specifier and named import completions
+  const specDoc = makeDoc(nodeFile, 'import x from "node:');
+  assert.ok(nodeCompletion.provideCompletionItems(specDoc, new Position(0, 'import x from "node:'.length)).some(i => i.label === 'node:crypto'));
+  const namedDoc = makeDoc(nodeFile, 'import { pbkd } from "node:crypto"');
+  const namedItems = nodeCompletion.provideCompletionItems(namedDoc, new Position(0, 'import { pbkd'.length));
+  assert.ok(namedItems.some(i => i.label === 'pbkdf2Sync' && !i.additionalTextEdits));
+
+  // 6. Quick Fix on unresolved pbkdf2Sync call
+  const actions = nodeActions.provideCodeActions(callDoc, new Range(new Position(1, 2), new Position(1, 12)));
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].title, 'Add import from "node:crypto"');
+  assert.equal(applyTextEdit(callText, callDoc, actions[0].edit._edits.get(callDoc.uri)[0]),
+    'import { pbkdf2Sync } from "node:crypto"\n' + callText);
+
+  // 7. Single-char 'z', excluded globals ('setTimeout', 'console', 'log', 'fetch'), and comments/strings produce no bare Node auto-imports
+  for (const text of ['z', 'setTimeout', 'console', 'log', 'fetch', '// pbkdf2Sync', '"pbkdf2Sync"']) {
+    const doc = makeDoc(nodeFile, text);
+    assert.equal(nodeCompletion.provideCompletionItems(doc, new Position(0, text.length)), undefined, 'No bare Node export for: ' + text);
+  }
+
+  // 8. Presence of node_modules/@types/node yields completely to native TypeScript (zero duplicates)
+  const typedDir = path.join(base, 'with-types');
+  const typesPkg = path.join(typedDir, 'node_modules', '@types', 'node', 'package.json');
+  fs.mkdirSync(path.dirname(typesPkg), { recursive: true });
+  fs.writeFileSync(typesPkg, '{}');
+  const typedDoc = makeDoc(path.join(typedDir, 'sub', 'index.mjs'), 'pbkdf2Sync');
+  assert.equal(nodeCompletion.provideCompletionItems(typedDoc, new Position(0, 'pbkdf2Sync'.length)), undefined);
+  assert.equal(nodeActions.provideCodeActions(typedDoc, new Range(new Position(0, 0), new Position(0, 10))), undefined);
+});
