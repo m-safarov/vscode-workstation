@@ -55,9 +55,12 @@ const LANGUAGE_POLICY_VALUES = Object.freeze({ 'editor.tabSize': 3, 'editor.inse
   'editor.autoClosingBrackets': 'always', 'editor.autoClosingQuotes': 'always', 'editor.autoClosingOvertype': 'always',
   'editor.autoClosingDelete': 'always' });
 const POLICY_LANGUAGES = new Set(['javascript', 'javascriptreact', 'typescript', 'typescriptreact', 'html', 'css', 'scss', 'json', 'jsonc', 'markdown']);
+const JS_TS_LANGUAGES = new Set(['javascript', 'javascriptreact', 'typescript', 'typescriptreact']);
 const isPolicySelector = selector => selectorLanguages(selector).length > 0 && selectorLanguages(selector).every(id => POLICY_LANGUAGES.has(id));
-const isSetupLanguageValue = (selector, setting, value) => isPolicySelector(selector)
-  && Object.hasOwn(LANGUAGE_POLICY_VALUES, setting) && same(LANGUAGE_POLICY_VALUES[setting], value);
+const isJsTsSelector = selector => selectorLanguages(selector).length > 0 && selectorLanguages(selector).every(id => JS_TS_LANGUAGES.has(id));
+const isSetupLanguageValue = (selector, setting, value) => (isPolicySelector(selector)
+  && Object.hasOwn(LANGUAGE_POLICY_VALUES, setting) && same(LANGUAGE_POLICY_VALUES[setting], value))
+  || (setting === 'editor.snippetSuggestions' && value === 'bottom' && isJsTsSelector(selector));
 function mergeLanguageBlock(selector, previous, managed) {
   const kept = Object.entries(previous && typeof previous === 'object' ? previous : {}).filter(([setting]) =>
     Object.hasOwn(managed, setting) || !isPolicySelector(selector) || !Object.hasOwn(LANGUAGE_POLICY_VALUES, setting));

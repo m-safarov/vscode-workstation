@@ -258,8 +258,21 @@ test('Language blocks drop the values earlier setups repeated there while person
     assert.ok(Object.keys(managed[block]).every(setting => !Object.hasOwn(oldBlock, setting) || setting === 'editor.defaultFormatter'
       || (block === '[markdown]' && setting === 'editor.quickSuggestions')
       || (/^\[(?:java|type)script(?:react)?\]$/.test(block) && setting === 'editor.snippetSuggestions'
-        && managed[block][setting] === 'bottom')), block + ' keeps only language-specific values');
+        && managed[block][setting] === 'inline')), block + ' keeps only language-specific values');
   }
+  const migratedFromLegacyBottom = mergeSettings({
+    'editor.suggest.matchOnWordStartOnly': false,
+    '[javascript]': { 'editor.snippetSuggestions': 'bottom', 'editor.tabSize': 4 },
+  }, managed);
+  assert.equal(migratedFromLegacyBottom['editor.suggest.matchOnWordStartOnly'], true, 'ordinary update migrates legacy matchOnWordStartOnly=false to true');
+  assert.equal(migratedFromLegacyBottom['[javascript]']['editor.snippetSuggestions'], 'inline', 'ordinary update migrates legacy JS bottom snippetSuggestions to inline');
+  assert.equal(migratedFromLegacyBottom['[javascript]']['editor.tabSize'], 4, 'ordinary update still preserves unrelated personal language tabSize');
+
+  const deliberateOverride = mergeSettings({
+    'editor.suggest.matchOnWordStartOnly': true,
+    '[javascript]': { 'editor.snippetSuggestions': 'none' },
+  }, managed);
+  assert.equal(deliberateOverride['[javascript]']['editor.snippetSuggestions'], 'none', 'ordinary update preserves deliberate user override editor.snippetSuggestions=none');
 });
 
 test('Retired setup shortcuts leave both merge directions while personal shortcuts stay', () => {

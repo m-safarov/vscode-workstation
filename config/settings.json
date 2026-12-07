@@ -74,7 +74,8 @@
   "editor.showUnused": true,
   "editor.acceptSuggestionOnCommitCharacter": false,
   "editor.acceptSuggestionOnEnter": "smart",
-  "editor.suggest.matchOnWordStartOnly": false,
+  "editor.suggest.matchOnWordStartOnly": true,
+  "editor.suggest.localityBonus": true,
   "editor.suggest.showWords": false,
   "editor.suggest.showMethods": true,
   "editor.suggest.showFunctions": true,
@@ -153,22 +154,22 @@
   "typescript.tsserver.maxTsServerMemory": 1024,
   "[javascript]": {
     "editor.acceptSuggestionOnEnter": "on",
-    "editor.snippetSuggestions": "bottom",
+    "editor.snippetSuggestions": "inline",
     "editor.defaultFormatter": "esbenp.prettier-vscode"
   },
   "[javascriptreact]": {
     "editor.acceptSuggestionOnEnter": "on",
-    "editor.snippetSuggestions": "bottom",
+    "editor.snippetSuggestions": "inline",
     "editor.defaultFormatter": "esbenp.prettier-vscode"
   },
   "[typescript]": {
     "editor.acceptSuggestionOnEnter": "on",
-    "editor.snippetSuggestions": "bottom",
+    "editor.snippetSuggestions": "inline",
     "editor.defaultFormatter": "esbenp.prettier-vscode"
   },
   "[typescriptreact]": {
     "editor.acceptSuggestionOnEnter": "on",
-    "editor.snippetSuggestions": "bottom",
+    "editor.snippetSuggestions": "inline",
     "editor.defaultFormatter": "esbenp.prettier-vscode"
   },
   "[html]": {

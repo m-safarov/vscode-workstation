@@ -238,6 +238,16 @@ test('A named active profile migrates its own stale combined language overrides 
   assert.equal(f.updates.length, count, 'Reopening an applied profile does not repeatedly write settings');
 });
 
+test('isSetupLanguageValue retires legacy bottom snippetSuggestions in JS/TS selectors without touching deliberate personal choices', () => {
+  const { isSetupLanguageValue } = require('../extensions/workstation-stability/profile.cjs');
+  for (const selector of ['[javascript]', '[javascriptreact]', '[typescript]', '[typescriptreact]', '[javascript][typescript]']) {
+    assert.equal(isSetupLanguageValue(selector, 'editor.snippetSuggestions', 'bottom'), true, selector + ' bottom migrates');
+    assert.equal(isSetupLanguageValue(selector, 'editor.snippetSuggestions', 'none'), false, selector + ' none stays personal');
+    assert.equal(isSetupLanguageValue(selector, 'editor.snippetSuggestions', 'top'), true, selector + ' legacy top policy migrates');
+  }
+  assert.equal(isSetupLanguageValue('[python]', 'editor.snippetSuggestions', 'bottom'), false, 'non-JS/TS languages keep their own setting');
+});
+
 test('A profile preserves an unowned diagnostic option when managed language values already match', async t => {
   const settings = require('../config/settings.json');
   const f = editorProfile(t, { values: { '[typescript]': { ...settings['[typescript]'],

@@ -7,7 +7,7 @@
 | Рабочее окно | Поиск в заголовке скрыт. Ctrl+P ищет файлы, Ctrl+Shift+F ищет по проекту. Copilot отключён. Официальный чат Google открывается справа в Secondary Side Bar. |
 | Доверие и запуск | `security.workspace.trust.enabled: false` и поддержка untrusted workspaces в локальных расширениях: настройки, темы и инструменты применяются сразу после перезапуска без Ограниченного режима и запросов «Разрешить». |
 | Оформление | Aster Atelier, Material Icon Theme, JetBrains Mono и набор шрифтов. Поддерживаются плавное движение и мигание каретки. |
-| Автоимпорт | Встроенный TypeScript/JavaScript IntelliSense, пакеты из `package.json` и проектные файлы. Ctrl+Space показывает кандидатов. Enter принимает подсказку или создаёт строку, если список закрыт. |
+| Автоимпорт | Встроенный TypeScript/JavaScript IntelliSense, пакеты из `package.json`, локальные файлы и React-компоненты; `editor.snippetSuggestions: "inline"` для JS/TS/JSX/TSX, `matchOnWordStartOnly: true` и `localityBonus: true` поднимают `log`/`clg`/`rfc`/`rafce` и автоимпорты вверх без шума. Ctrl+Space показывает кандидатов. Enter принимает подсказку или создаёт строку, если список закрыт. |
 | Форматирование | Сохранение через секунду после паузы, Prettier, форматирование по Ctrl+Alt+F. |
 | Диагностика и тесты | TypeScript и ESLint используют настройки проекта. Error Lens выделяет диагностические строки. Vitest работает в проектах с установленным `vitest` и не показывает ложных уведомлений в остальных папках. |
 | Терминал | Windows-профиль выбирает Git Bash. macOS сохраняет выбранную оболочку. |

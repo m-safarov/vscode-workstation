@@ -60,6 +60,12 @@ test('v4.1.0 configuration ships Workspace Trust persistence, quiet Vitest/YAML 
   assert.equal(settings['vitest.logLevel'], 'info');
   assert.equal(settings['redhat.telemetry.enabled'], false);
 
+  assert.equal(settings['editor.suggest.matchOnWordStartOnly'], true);
+  assert.equal(settings['editor.suggest.localityBonus'], true);
+  for (const selector of ['[javascript]', '[javascriptreact]', '[typescript]', '[typescriptreact]']) {
+    assert.equal(settings[selector]['editor.snippetSuggestions'], 'inline', selector + ' ranks snippets inline');
+  }
+
   assert.equal(argv['enable-crash-reporter'], false);
   assert.equal(argv.locale, 'ru');
 

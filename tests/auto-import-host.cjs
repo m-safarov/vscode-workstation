@@ -15,7 +15,7 @@ function stage(root, workspace, userData) {
     { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', jsx: 'preserve', allowJs: true, checkJs: true } }));
   fs.writeFileSync(path.join(workspace, 'utilities.ts'), 'export function makeWidget() { return 42; }\n');
   fs.writeFileSync(path.join(workspace, 'formatInvoice.js'), 'export default function formatInvoice() { return 42; }\n');
-  for (const name of ['schema.tsx', 'component.jsx', 'named.ts', 'default.js', 'globals.ts', 'missing.tsx']) {
+  for (const name of ['schema.tsx', 'component.jsx', 'named.ts', 'default.js', 'globals.ts', 'missing.tsx', 'node.mjs']) {
     fs.writeFileSync(path.join(workspace, name), 'export {};\n');
   }
   fs.writeFileSync(path.join(userData, 'User/settings.json'), JSON.stringify({
@@ -105,6 +105,20 @@ async function run() {
     await keyboard.pressKey('Enter', 'Enter', 13);
     await waitFor(() => /console\r?\n\s*\r?\n\/\/ next line/.test(global.getText()), 'ordinary Enter inserts newline');
     report('Global console stays in scope, ordinary Enter inserts a newline');
+    const nodeDoc = await open('node.mjs', 'log');
+    await keyboard.pressKey(' ', 'Space', 32, 2);
+    const focusedLabel = () => keyboard.evaluate(`document.querySelector('${rows}.focused .label-name')?.textContent`);
+    const visibleLabels = () => keyboard.evaluate(`Array.from(document.querySelectorAll('${rows} .label-name')).map(e => e.textContent)`);
+    try { await waitFor(async () => await focusedLabel() === 'log', 'log snippet ranks #1 in node.mjs'); }
+    catch (error) { throw new Error(error.message + '. Focused: ' + await focusedLabel() + ', Visible: ' + JSON.stringify(await visibleLabels())); }
+    const shownForLog = await visibleLabels();
+    assert.equal(shownForLog.includes('FinalizationRegistry'), false, 'mid-word DOM symbol FinalizationRegistry must not appear for log: ' + JSON.stringify(shownForLog));
+    assert.equal(shownForLog.includes('HTMLOptGroupElement'), false, 'mid-word DOM symbol HTMLOptGroupElement must not appear for log: ' + JSON.stringify(shownForLog));
+    await keyboard.pressKey('Enter', 'Enter', 13);
+    await waitFor(() => nodeDoc.getText().includes('console.log('), 'Enter expands log snippet to console.log()');
+    await vscode.commands.executeCommand('leaveSnippet');
+    await vscode.commands.executeCommand('hideSuggestWidget');
+    report('node.mjs: log snippet ranks #1 without mid-word DOM noise and Enter expands console.log()');
     const missing = await open('missing.tsx', 'export const schema = z.object({})');
     await waitFor(() => vscode.languages.getDiagnostics(missing.uri).some(item =>
       (item.code?.value || item.code) === 2304), 'TypeScript flags unresolved z');

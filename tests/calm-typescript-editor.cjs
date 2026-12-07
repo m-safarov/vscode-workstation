@@ -242,9 +242,12 @@ async function verifyEditorTooling() {
           }));
         }
         const focused = () => keyboard.evaluate(`document.querySelector('.suggest-widget.visible .monaco-list-row.focused .label-name')?.textContent === ${JSON.stringify(prefix)}`);
-        // The managed JS/TS profile places snippets below ordinary suggestions.
-        if (!await focused()) await vscode.commands.executeCommand('selectLastSuggestion');
-        for (let row = 0; row < 35 && !await focused(); row++) await vscode.commands.executeCommand('selectPrevSuggestion');
+        // With inline JS/TS snippets, walk forward from the top first and fall back to the bottom if needed.
+        for (let row = 0; row < 35 && !await focused(); row++) await vscode.commands.executeCommand('selectNextSuggestion');
+        if (!await focused()) {
+          await vscode.commands.executeCommand('selectLastSuggestion');
+          for (let row = 0; row < 35 && !await focused(); row++) await vscode.commands.executeCommand('selectPrevSuggestion');
+        }
         if (!await focused()) {
           const active = vscode.window.activeTextEditor;
           const menu = await keyboard.evaluate(`Array.from(document.querySelectorAll('.suggest-widget.visible .monaco-list-row')).map(row => ({

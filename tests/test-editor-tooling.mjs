@@ -68,11 +68,13 @@ test('Installation persists library IntelliSense, manual formatting and autosave
         assert.equal(settings[selector]['editor.renderValidationDecorations'], 'off');
         assert.deepEqual(settings[selector]['editor.rulers'], [120], 'Personal language settings survive migration');
     }
+    assert.equal(settings['editor.suggest.matchOnWordStartOnly'], true);
+    assert.equal(settings['editor.suggest.localityBonus'], true);
     for (const lang of ['javascript', 'javascriptreact', 'typescript', 'typescriptreact']) {
-        assert.equal(settings['[' + lang + ']']['editor.snippetSuggestions'], 'bottom');
+        assert.equal(settings['[' + lang + ']']['editor.snippetSuggestions'], 'inline');
         assert.equal(settings['[' + lang + ']']['editor.acceptSuggestionOnEnter'], 'on');
     }
-    assert.equal(settings['[javascript][typescript]']['editor.snippetSuggestions'], 'bottom');
+    assert.equal(settings['[javascript][typescript]']['editor.snippetSuggestions'], 'inline');
     assert.equal(settings['[javascript][typescript]']['editor.acceptSuggestionOnEnter'], 'on');
     assert.equal(settings['[python]']['editor.tabSize'], 8);
     assert.equal(settings['problems.visibility'], true);
