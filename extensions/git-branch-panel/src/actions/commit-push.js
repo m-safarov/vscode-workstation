@@ -186,4 +186,41 @@ async function fixAuthorAndPush(panel) {
   if (await rewriteUnpushedAuthors(panel, cwd, state, identity)) await pushCurrentBranch(panel, cwd, state.branch);
 }
 
-module.exports = { commit, push, fixAuthorAndPush, commitFiles, pushCurrentBranch, otherAuthors, rewriteUnpushedAuthors };
+async function undoLastCommit(panel) {
+  const cwd = panel.workspaceRoot();
+  const state = await loadReadyState(cwd);
+  if (!state.hasCommits) {
+    throw new PanelError(tr('В ветке ещё нет commits.', 'The branch has no commits yet.'));
+  }
+  if (state.detached || state.mergeInProgress || state.rebaseInProgress) {
+    throw new PanelError(tr('Сейчас нельзя отменить последний commit.', 'Cannot undo the last commit right now.'));
+  }
+  const parentsOut = (await runGit(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd)).trim();
+  const parents = parentsOut.split(/\s+/).filter(Boolean);
+  if (parents.length <= 1) {
+    throw new PanelError(tr('Первый (корневой) commit нельзя отменить этой кнопкой.', 'The initial root commit cannot be undone here.'));
+  }
+  if (parents.length > 2) {
+    throw new PanelError(tr('Merge-commit нельзя отменить этой кнопкой.', 'A merge commit cannot be undone here.'));
+  }
+  if (state.remote) {
+    const unpushed = await listCommits(cwd, ['HEAD', '--not', '--remotes=' + (state.upstreamRemote || 'origin')]);
+    if (!unpushed.length) {
+      throw new PanelError(tr('Последний commit уже отправлен в GitHub — его нельзя отменить этой кнопкой.', 'The last commit is already pushed to GitHub and cannot be undone here.'));
+    }
+  }
+  const summary = (await runGit(['log', '-1', '--format=%h %s', 'HEAD'], cwd).catch(() => '')).trim();
+  const confirmed = await panel.confirm(
+    tr(
+      `Отменить последний commit${summary ? ' "' + summary + '"' : ''}? Все изменения кода сохранятся в файлах.`,
+      `Undo the last commit${summary ? ' "' + summary + '"' : ''}? All code changes stay in your files.`,
+    ),
+    tr('Отменить commit', 'Undo commit'),
+  );
+  if (!confirmed) return;
+  panel.progress(tr('Отмена последнего commit…', 'Undoing the last commit…'));
+  await runGit(['reset', '--soft', 'HEAD~1'], cwd, VISIBLE);
+  panel.notice('ok', tr('Последний commit отменён — изменения сохранены в файлах.', 'Last commit undone — all changes kept in files.'));
+}
+
+module.exports = { commit, push, fixAuthorAndPush, undoLastCommit, commitFiles, pushCurrentBranch, otherAuthors, rewriteUnpushedAuthors };

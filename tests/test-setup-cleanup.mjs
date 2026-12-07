@@ -96,8 +96,13 @@ test('The downloaded setup files are removed only after a successful run, only f
   assert.equal(run.split('Remove-DownloadedSetup $').length, 2, 'called once, on the success path');
 });
 
-test('Setup uses a normal VS Code close request and browser authorization without console prompts', () => {
-  assert.doesNotMatch(bootstrap, /Read-Host|ReadKey\(|\(Y\/N\)|\[1\] Keep|\[2\] Switch/);
+test('Setup uses a normal VS Code close request, guarded interactive GitHub selector, and browser authorization', () => {
+  assert.doesNotMatch(bootstrap, /ReadKey\(|\[Y\/N\]|\(Y\/N\)|\[1\] Keep|\[2\] Switch/i);
+  const selector = functionBody('Select-GitHubAccountAction([psobject]$Identity)');
+  const interactiveGuard = selector.indexOf('if (-not (Test-InteractiveHost)) { return \'keep\' }');
+  const readHostCall = selector.indexOf('Read-Host');
+  assert.ok(interactiveGuard >= 0 && readHostCall > interactiveGuard, 'Select-GitHubAccountAction must guard Read-Host with Test-InteractiveHost');
+  assert.doesNotMatch(bootstrap.replace(selector, ''), /Read-Host/, 'Read-Host may appear only inside Select-GitHubAccountAction');
   const github = functionBody('Connect-GitHubOnce');
   assert.match(github, /\$env:GH_PROMPT_DISABLED = '1'/);
   assert.match(github, /auth login --hostname github\.com --git-protocol https --web/);

@@ -7,11 +7,12 @@ const { GitError, runGit } = require('./git-runner');
 const { collectState, parseGitHubRemote, readRepoMetaFastAsync, readRemotes, usesGitHubIdentity } = require('./git-state');
 const { PanelError, explainError } = require('./git-errors');
 const { RepositoryIdentities, writeLocalIdentity, hasGitIdentity, readGitIdentity, isGitHubEmail } = require('./identity');
-const { GitHubCliSession, cliShellArgs, githubFetchArgs, readHostsSignature } = require('./github-cli');
+const { GitHubCliSession, cliShellArgs, githubFetchArgs, readHostsSignature, readSavedCliUsers } = require('./github-cli');
 const { commandLine } = require('./shell');
 const { renderHtml } = require('./webview-html');
 const { setLanguage, tr } = require('./text');
 const { suggestCommitMessage } = require('./commit-suggest');
+const { loadReadyState } = require('./actions/common');
 const commitPush = require('./actions/commit-push');
 const merge = require('./actions/merge');
 const branches = require('./actions/branches');
@@ -21,6 +22,7 @@ const pullRequests = require('./actions/pull-requests');
 const REFRESH_DELAY_MS = 300;
 const STATE_CACHE_TTL_MS = 10000;
 const HEAD_SCHEME = 'workstation-git-head';
+const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 
 function parseSavedDefaultRepo(text) {
   const data = JSON.parse(text);
@@ -79,9 +81,70 @@ async function signIn(panel) {
 }
 
 async function switchAccount(panel) {
+  if (typeof panel.vscode?.window?.showQuickPick === 'function') {
+    const listSavedUsers = typeof panel.readSavedCliUsers === 'function' ? panel.readSavedCliUsers : readSavedCliUsers;
+    const [savedUsers, currentAccount] = await Promise.all([
+      listSavedUsers().catch(() => []),
+      panel.identities.currentAccount().catch(() => null),
+    ]);
+    const currentLogin = currentAccount?.login?.toLowerCase() || '';
+    const items = savedUsers
+      .filter(login => login.toLowerCase() !== currentLogin)
+      .map(login => ({
+        label: '@' + login,
+        description: tr('Переключить на сохранённый аккаунт GitHub CLI', 'Switch to saved GitHub CLI account'),
+        action: 'switch-user',
+        user: login,
+      }));
+    items.push({
+      label: tr('Войти в новый аккаунт GitHub…', 'Sign in to a new GitHub account…'),
+      description: tr('Открыть браузер и добавить другой аккаунт', 'Open browser to add another account'),
+      action: 'new-login',
+    });
+    const picked = await panel.vscode.window.showQuickPick(items, {
+      placeHolder: tr('Выбери аккаунт GitHub CLI', 'Choose a GitHub CLI account'),
+    });
+    if (!picked) return;
+    if (picked.action === 'new-login') return signIn(panel);
+    if (!picked.user) return;
+    panel.pendingAuthRefresh = true;
+    await openGithubTerminal(
+      panel,
+      ['auth', 'switch', '-h', 'github.com', '-u', picked.user],
+      ['auth', 'setup-git', '-h', 'github.com'],
+    );
+    panel.notice('info', tr(`Переключение на @${picked.user} в терминале GitHub…`, `Switching to @${picked.user} in the GitHub terminal…`));
+    return;
+  }
   panel.pendingAuthRefresh = true;
   await openGithubTerminal(panel, ['auth', 'switch', '-h', 'github.com']);
   panel.notice('info', tr('Выбери сохранённый аккаунт в терминале GitHub.', 'Choose a saved account in the GitHub terminal.'));
+}
+
+async function openProfile(panel, request = {}) {
+  const raw = typeof request?.login === 'string' ? request.login.trim().replace(/^@+/, '') : '';
+  const login = raw || (await panel.identities.currentAccount().catch(() => null))?.login || '';
+  if (!GITHUB_LOGIN_RE.test(login)) return;
+  const url = `https://github.com/${encodeURIComponent(login)}`;
+  if (typeof panel.vscode?.env?.openExternal === 'function' && typeof panel.vscode?.Uri?.parse === 'function') {
+    await panel.vscode.env.openExternal(panel.vscode.Uri.parse(url));
+  }
+}
+
+async function openOnGitHub(panel) {
+  const cwd = panel.workspaceRoot();
+  const state = await loadReadyState(cwd);
+  const gh = parseGitHubRemote(state.remote);
+  if (!gh) {
+    throw new PanelError(tr('Проект не подключён к репозиторию GitHub.', 'This project is not connected to a GitHub repository.'));
+  }
+  let url = `https://github.com/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repository)}`;
+  if (state.branch && state.remoteBranchExists) {
+    url += '/tree/' + state.branch.split('/').map(encodeURIComponent).join('/');
+  }
+  if (typeof panel.vscode?.env?.openExternal === 'function' && typeof panel.vscode?.Uri?.parse === 'function') {
+    await panel.vscode.env.openExternal(panel.vscode.Uri.parse(url));
+  }
 }
 
 // Webview command -> function(panel, message). No other command changes the repository.
@@ -89,6 +152,7 @@ const ACTIONS = {
   commit: commitPush.commit,
   push: commitPush.push,
   fixAuthor: commitPush.fixAuthorAndPush,
+  undoLastCommit: commitPush.undoLastCommit,
   syncBranch: merge.syncBranch,
   pullBranch: merge.pullBranch,
   resolveConflicts: merge.resolveConflicts,
@@ -96,10 +160,13 @@ const ACTIONS = {
   newBranch: branches.newBranch,
   switchBranch: branches.switchBranch,
   deleteBranches: branches.deleteBranches,
+  restoreBranch: branches.restoreBranch,
   fetch: merge.fetchChanges,
   initRepository: repository.initRepository,
   connectGitHub: repository.connectGitHub,
   createPullRequest: pullRequests.createPullRequest,
+  openOnGitHub,
+  openProfile,
   signIn,
   signInRepo: signIn,
   switchAccount,
@@ -138,6 +205,7 @@ class GithubPanelProvider {
     this.lastHostsSignature = null;
     this.pendingAuthRefresh = false;
     this.readHostsSignature = options.readHostsSignature || readHostsSignature;
+    this.readSavedCliUsers = options.readSavedCliUsers || readSavedCliUsers;
     void this.readHostsSignature().then(sig => {
       if (this.lastHostsSignature === null) this.lastHostsSignature = sig;
     }).catch(() => {});
@@ -282,6 +350,7 @@ class GithubPanelProvider {
     const command = message?.command;
     if (command === 'suggestCommit') return this.handleSuggestCommit(message);
     if (command === 'openDiff') return this.handleOpenDiff(message).catch(error => this.log('Diff: ' + error.message));
+    if (command === 'openProfile') return openProfile(this, message).catch(error => this.showError(error));
     if (command === 'refresh' && message?.background) {
       if (this.vscode.window?.state?.focused === false || this.view?.visible === false || this.busy) return;
       if (this.skipPollTicks > 0) {
@@ -401,6 +470,9 @@ class GithubPanelProvider {
     const cwd = this.workspaceRootOrNull();
     try {
       const started = performance.now();
+      const accountPromise = this.identities.currentAccount().catch(error => {
+        if (gen === this.stateGeneration) this.log('GitHub CLI: ' + error.message);
+      });
       let state = await collectState(cwd);
       if (gen !== this.stateGeneration || cwd !== this.workspaceRootOrNull()) return;
       if (state.stale && this.lastGoodState?.root === state.root && this.lastGoodState?.cwd === cwd) {
@@ -420,9 +492,7 @@ class GithubPanelProvider {
       this.lastState = state;
       this.lastStateAt = Date.now();
       this.post({ type: 'state', state });
-      const [identity, account] = await Promise.all([this.syncIdentity(state), this.identities.currentAccount().catch(error => {
-        this.log('GitHub CLI: ' + error.message);
-      })]);
+      const [identity, account] = await Promise.all([this.syncIdentity(state), accountPromise]);
       if (gen !== this.stateGeneration || cwd !== this.workspaceRootOrNull()) return;
       this.postAccount(account);
       await this.postAuthor(state, identity);

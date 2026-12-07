@@ -203,13 +203,15 @@ try {
     }
 
     $githubFunctions = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
-        @('Connect-GitHubOnce', 'Parse-GitHubIdentityJson', 'Save-GitHubAccount') -contains $_.Name })
+        @('Select-GitHubAccountAction', 'Connect-GitHubOnce', 'Parse-GitHubIdentityJson', 'Save-GitHubAccount') -contains $_.Name })
+    Assert-True ($githubFunctions.Count -eq 4) 'Bootstrap must define Select-GitHubAccountAction, Connect-GitHubOnce, Parse-GitHubIdentityJson and Save-GitHubAccount'
     foreach ($hasLogin in $true, $false) {
-        $probe = @{ Saved = $hasLogin; Calls = New-Object Collections.Generic.List[string] }
+        $probe = @{ Saved = $hasLogin; Calls = New-Object Collections.Generic.List[string]; Prompts = 0 }
         $account = & {
             foreach ($function in $githubFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }
             function Find-GitHubCli { 'Invoke-FixtureGitHub' }
             function Test-InteractiveHost { $true }
+            function Read-Host { param([string]$Prompt) $probe.Prompts = $probe.Prompts + 1; '' }
             function Write-Line {}
             function Write-Ok {}
             function Invoke-FixtureGitHub {
@@ -238,9 +240,69 @@ try {
             } finally { $env:GH_TOKEN = $previousToken; $env:GH_DEBUG = $previousDebug }
         }
         $expectedLoginCalls = if ($hasLogin) { 0 } else { 1 }
+        $expectedPrompts = if ($hasLogin) { 1 } else { 0 }
         Assert-True ($account.login -eq 'fixture-user' -and $account.name -eq 'Fixture User' -and $account.email -eq '42+fixture-user@users.noreply.github.com') 'Bootstrap must use the saved profile and the same GitHub noreply address as Git Branch Panel'
         Assert-True (@($probe.Calls | Where-Object { $_ -match '^auth login .*--web .*--scopes repo,workflow,' }).Count -eq $expectedLoginCalls) 'Bootstrap should use one official sign-in for a new account and reuse a saved account'
+        Assert-True ($probe.Prompts -eq $expectedPrompts) 'Bootstrap must prompt only when a saved GitHub account exists and skip Read-Host when signing in fresh'
         Assert-True ($probe.Calls[$probe.Calls.Count - 1] -eq 'auth setup-git --hostname github.com') 'Bootstrap must connect the saved GitHub account to Git HTTPS'
+    }
+    $selectorCases = @(
+        @{ Name = 'saved-enter'; Saved = $true; Interactive = $true; Answer = ''; ExpectedAction = 'keep'; ExpectedLogin = 'fixture-user'; ExpectedLogins = 0; ExpectedPrompts = 1 },
+        @{ Name = 'saved-switch'; Saved = $true; Interactive = $true; Answer = '2'; ExpectedAction = 'new'; ExpectedLogin = 'second-user'; ExpectedLogins = 1; ExpectedPrompts = 1 },
+        @{ Name = 'saved-noninteractive'; Saved = $true; Interactive = $false; Answer = '2'; ExpectedAction = 'keep'; ExpectedLogin = 'fixture-user'; ExpectedLogins = 0; ExpectedPrompts = 0 },
+        @{ Name = 'no-saved-login'; Saved = $false; Interactive = $true; Answer = ''; ExpectedAction = 'keep'; ExpectedLogin = 'second-user'; ExpectedLogins = 1; ExpectedPrompts = 0 }
+    )
+    foreach ($sc in $selectorCases) {
+        $probe = @{
+            Saved = $sc.Saved
+            Switched = $false
+            Prompts = 0
+            Calls = New-Object Collections.Generic.List[string]
+        }
+        $res = & {
+            foreach ($function in $githubFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }
+            function Find-GitHubCli { 'Invoke-FixtureGitHub' }
+            function Test-InteractiveHost { $sc.Interactive }
+            function Read-Host { param([string]$Prompt) $probe.Prompts = $probe.Prompts + 1; $sc.Answer }
+            function Write-Line {}
+            function Write-Ok {}
+            function Invoke-FixtureGitHub {
+                $probe.Calls.Add(($args -join ' '))
+                $probe.Saved = $true
+                $probe.Switched = $true
+                $global:LASTEXITCODE = 0
+            }
+            function Invoke-NativeStdout($File, $Arguments) {
+                $probe.Calls.Add(($Arguments -join ' '))
+                $json = ''
+                if ($probe.Saved) {
+                    if ($probe.Switched) { $json = '{"id":99,"login":"second-user","name":"Second User"}' }
+                    else { $json = '{"id":42,"login":"fixture-user","name":"Fixture User"}' }
+                }
+                @{ Text = $json }
+            }
+            function Invoke-Native($File, $Arguments) {
+                $probe.Calls.Add(($Arguments -join ' '))
+                @{ Code = $(if ($Arguments[1] -eq 'status' -and -not $probe.Saved) { 1 } else { 0 }) }
+            }
+            $directPrompts = 0
+            $directAction = 'keep'
+            if ($sc.Saved) {
+                $directAction = Select-GitHubAccountAction ([pscustomobject]@{ login = 'fixture-user'; name = 'Fixture User' })
+                $directPrompts = $probe.Prompts
+                $probe.Prompts = 0
+            }
+            $connected = Connect-GitHubOnce
+            [pscustomobject]@{ Action = $directAction; DirectPrompts = $directPrompts; Account = $connected }
+        }
+        Assert-True ($res.Action -eq $sc.ExpectedAction) "Select-GitHubAccountAction ($($sc.Name)) must return $($sc.ExpectedAction); got: $($res.Action)"
+        if ($sc.Saved) {
+            Assert-True ($res.DirectPrompts -eq $sc.ExpectedPrompts) "Select-GitHubAccountAction ($($sc.Name)) must call Read-Host $($sc.ExpectedPrompts) time(s); got: $($res.DirectPrompts)"
+        }
+        Assert-True ($res.Account.login -eq $sc.ExpectedLogin) "Connect-GitHubOnce ($($sc.Name)) must connect $($sc.ExpectedLogin); got: $($res.Account.login)"
+        Assert-True (@($probe.Calls | Where-Object { $_ -match '^auth login .*--web .*--scopes repo,workflow,' }).Count -eq $sc.ExpectedLogins) "Connect-GitHubOnce ($($sc.Name)) login call count mismatch"
+        Assert-True ($probe.Prompts -eq $sc.ExpectedPrompts) "Connect-GitHubOnce ($($sc.Name)) must call Read-Host $($sc.ExpectedPrompts) time(s); got: $($probe.Prompts)"
+        Assert-True ($probe.Calls[$probe.Calls.Count - 1] -eq 'auth setup-git --hostname github.com') "Connect-GitHubOnce ($($sc.Name)) must run auth setup-git"
     }
     & {
         foreach ($function in $githubFunctions) { . ([scriptblock]::Create($function.Extent.Text)) }

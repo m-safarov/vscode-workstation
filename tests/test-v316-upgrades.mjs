@@ -1205,10 +1205,17 @@ test('v3.18.0 full-pack fixes: Switch GitHub Account, Commit stacks locally with
     'OK',
   );
 
-  // 11. bootstrap.ps1 (setup 3.19): no question is asked in the terminal, and Invoke-NativeStdout isolates stdout for gh api user
+  // 11. bootstrap.ps1: Read-Host is scoped strictly to Test-InteractiveHost-guarded Select-GitHubAccountAction, and Invoke-NativeStdout isolates stdout for gh api user
   const bootstrapSrc = fs.readFileSync(path.join(repoRoot, 'scripts/bootstrap.ps1'), 'utf8');
   assert.match(bootstrapSrc, /function Invoke-NativeStdout/);
   assert.match(bootstrapSrc, /\$userArgs = @\('api', '--hostname', 'github\.com', 'user'\)/);
   assert.match(bootstrapSrc, /Invoke-NativeStdout \$gh \$userArgs/);
-  assert.doesNotMatch(bootstrapSrc, /Read-Host|ReadKey\(|\[Y\/N\]/i, 'setup runs without a terminal question');
+  assert.doesNotMatch(bootstrapSrc, /ReadKey\(|\[Y\/N\]|\(Y\/N\)/i, 'setup uses no raw key or Y/N console prompts');
+  const selectorStart = bootstrapSrc.indexOf('function Select-GitHubAccountAction([psobject]$Identity)');
+  assert.ok(selectorStart >= 0, 'Select-GitHubAccountAction exists');
+  const selectorEnd = bootstrapSrc.indexOf('\n}\n', selectorStart);
+  const selectorBody = bootstrapSrc.slice(selectorStart, selectorEnd);
+  assert.ok(selectorBody.indexOf('Test-InteractiveHost') >= 0 && selectorBody.indexOf('Read-Host') > selectorBody.indexOf('Test-InteractiveHost'),
+    'Select-GitHubAccountAction guards Read-Host with Test-InteractiveHost');
+  assert.doesNotMatch(bootstrapSrc.replace(selectorBody, ''), /Read-Host/, 'Read-Host appears only inside Select-GitHubAccountAction');
 });

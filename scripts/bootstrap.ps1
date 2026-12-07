@@ -1080,6 +1080,22 @@ function Set-GitHubDefaultAuthor([pscustomobject]$Identity) {
     Write-Ok "Terminal Git author: $effectiveName (@$($Identity.login))."
 }
 
+function Select-GitHubAccountAction([psobject]$Identity) {
+    if (-not (Test-InteractiveHost)) { return 'keep' }
+    Write-Line ("  Saved GitHub account found: $($Identity.name) (@$($Identity.login))") 'Cyan'
+    Write-Line ("    [Enter] Connect this account ($($Identity.name) / @$($Identity.login))") 'Gray'
+    Write-Line '    [2]     Connect a new GitHub account' 'Gray'
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
+        $answer = Read-Host '  Use this GitHub account? [Enter = Yes, 2 = Connect new]'
+        if ($null -eq $answer) { return 'keep' }
+        $choice = ([string]$answer).Trim().ToLowerInvariant()
+        if (-not $choice -or $choice -eq '1' -or $choice -eq 'y' -or $choice -eq 'yes') { return 'keep' }
+        if ($choice -eq '2' -or $choice -eq 'n' -or $choice -eq 'no' -or $choice -eq 'new') { return 'new' }
+        Write-Line '  Please press Enter (keep current) or type 2 (connect a new account).' 'Yellow'
+    }
+    return 'keep'
+}
+
 function Connect-GitHubOnce {
     $gh = Find-GitHubCli
     if (-not $gh) {
@@ -1095,11 +1111,21 @@ function Connect-GitHubOnce {
         if ($script:git) { $env:Path = (Split-Path $script:git -Parent) + ';' + $env:Path }
         $userArgs = @('api', '--hostname', 'github.com', 'user')
         $identity = Parse-GitHubIdentityJson (Invoke-NativeStdout $gh $userArgs).Text
+        $needLogin = $false
         if (-not $identity) {
             $status = Invoke-Native $gh @('auth', 'status', '--active', '--hostname', 'github.com')
             if ($status.Code -eq 0) { throw 'A saved GitHub account exists, but GitHub could not verify it. Check the connection and retry.' }
             if (-not (Test-InteractiveHost)) { throw 'No saved GitHub account. Run setup from interactive Windows PowerShell to authorize it in your browser.' }
             Write-Line '  GitHub sign-in: follow the one-time device authorization in the browser.' 'Cyan'
+            $needLogin = $true
+        } elseif (Test-InteractiveHost) {
+            $action = Select-GitHubAccountAction $identity
+            if ($action -eq 'new') {
+                Write-Line '  GitHub sign-in: authorize your new GitHub account in the browser (switch accounts in the browser if already signed in).' 'Cyan'
+                $needLogin = $true
+            }
+        }
+        if ($needLogin) {
             $savedPreference = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             try {

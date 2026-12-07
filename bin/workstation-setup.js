@@ -96,8 +96,8 @@ function parseArgs(args) {
   return result;
 }
 
-function showHelp() {
-  console.log(`
+function showHelp(log = console.log) {
+  log(`
 VS Code Workstation Setup
 
   node bin/workstation-setup.js <command> [options]
@@ -106,6 +106,7 @@ Commands
   install                   Apply the VS Code Workstation profile
   preview                   Show update changes without writing files
   doctor                    Verify the selected profile
+  github                    Connect, verify, or switch GitHub CLI account and Git author
   full-reset                Archive VS Code user data; requires --confirm-full-reset
   quiet-completion          Disable inline suggestions while keeping IntelliSense
   backup                    Save a manual profile backup
@@ -120,25 +121,31 @@ Options
   --extension-profile NAME  full (default) or lite
   --skip-extensions, --skip-font, --skip-agent-browser, --skip-github-connect
   --rules-only              Install the reusable instructions and guides only
-  --home PATH               Target an isolated home for install, doctor or backup
+  --home PATH               Target an isolated home for install, doctor, github or backup
   --name NAME               Display name used by the profile
   --json                    Use structured output when supported
   --version                 Show the release version
 `);
 }
 
-function main() {
-  if (process.platform !== 'win32') {
-    console.error('VS Code Workstation supports Windows 10/11 only.');
-    process.exit(1);
+function main(argv = process.argv.slice(2), io = {}) {
+  const platform = io.platform ?? process.platform;
+  const logOut = io.log || console.log;
+  const logErr = io.error || console.error;
+  const exit = io.exit || (code => process.exit(code));
+  const connectGitHub = io.connectGitHubFirst || connectGitHubFirst;
+  const resolveEnvPaths = io.getEnvironmentPaths || getEnvironmentPaths;
+  if (platform !== 'win32') {
+    logErr('VS Code Workstation supports Windows 10/11 only.');
+    exit(1);
+    return;
   }
-  const args = process.argv.slice(2);
-  const opts = parseArgs(args);
+  const opts = parseArgs(argv);
   if (opts.command === 'preview') {
     Object.assign(opts, { command: 'install', previewUpdate: true, dryRun: true, applyProfile: true, quietCompletion: true });
     if (opts.cleanExtensions || opts.resetProfile) throw new Error('preview shows ordinary update changes');
   }
-  if (opts.home && !['install', 'doctor', 'backup', 'restore', 'full-reset', 'extensions-restore', 'quiet-completion'].includes(opts.command)) throw new Error('--home is unsupported for this command');
+  if (opts.home && !['install', 'doctor', 'github', 'backup', 'restore', 'full-reset', 'extensions-restore', 'quiet-completion'].includes(opts.command)) throw new Error('--home is unsupported for this command');
   const customRoots = opts.home ? { userProfile: require('node:path').resolve(opts.home) } : undefined;
   if (opts.rulesOnly && opts.command !== 'install') throw new Error('--rules-only needs install');
   if (opts.cleanExtensions && (opts.command !== 'install' || opts.rulesOnly || opts.skipExtensions || (opts.extensionProfile && opts.extensionProfile !== 'full'))) {
@@ -147,17 +154,19 @@ function main() {
 
   if (opts.version) {
     const pkg = require('../package.json');
-    console.log(`vscode-workstation-setup v${pkg.version}`);
-    process.exit(0);
+    logOut(`vscode-workstation-setup v${pkg.version}`);
+    exit(0);
+    return;
   }
 
   if (opts.help || opts.command === 'help') {
-    showHelp();
-    process.exit(0);
+    showHelp(logOut);
+    exit(0);
+    return;
   }
 
-  // Install and Doctor resolve the paths they need, including isolated rules-only homes.
-  const envPaths = ['doctor', 'install'].includes(opts.command) ? undefined : getEnvironmentPaths(customRoots);
+  // Install, Doctor and GitHub resolve the paths they need, including isolated homes.
+  const envPaths = ['doctor', 'install', 'github'].includes(opts.command) ? undefined : resolveEnvPaths(customRoots);
 
   switch (opts.command) {
     case 'full-reset': {
@@ -199,6 +208,30 @@ function main() {
       const docRes = runDoctor(doctorOpts);
       if (opts.json) console.log(JSON.stringify(docRes, null, 2));
       process.exitCode = docRes.ok ? 0 : 1;
+      break;
+    }
+    case 'github': {
+      try {
+        const log = opts.json ? () => {} : logOut;
+        const result = connectGitHub(resolveEnvPaths(customRoots), {
+          dryRun: opts.dryRun,
+          log,
+        });
+        if (opts.json) {
+          logOut(JSON.stringify(result, null, 2));
+        } else if (result.skipped) {
+          if (opts.dryRun) {
+            logOut('[DRY-RUN] Would verify or connect the GitHub CLI account and Git author; no changes written.');
+          } else {
+            logOut(`GitHub setup skipped: ${result.reason}.`);
+          }
+        }
+        process.exitCode = 0;
+      } catch (err) {
+        if (opts.json) logOut(JSON.stringify({ connected: false, error: err.message }, null, 2));
+        else logErr(`GitHub connection failed: ${err.message}`);
+        process.exitCode = 1;
+      }
       break;
     }
 
@@ -291,6 +324,8 @@ function main() {
       process.exitCode = 1;
   }
 }
+
+module.exports = { parseArgs, showHelp, main };
 
 if (require.main === module) {
   main();

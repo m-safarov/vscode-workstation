@@ -93,6 +93,69 @@ async function readActiveCliUser(configDir = githubConfigDirectory()) {
   return '';
 }
 
+const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+
+async function readSavedCliUsers(configDir = githubConfigDirectory()) {
+  try {
+    const text = await fs.promises.readFile(path.join(configDir, 'hosts.yml'), 'utf8');
+    let inHost = false;
+    let inUsers = false;
+    let usersIndent = -1;
+    let userEntryIndent = -1;
+    let activeUser = '';
+    const users = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      if (!/^\s/.test(rawLine)) {
+        inHost = trimmed.toLowerCase() === `${HOST}:`;
+        inUsers = false;
+        usersIndent = -1;
+        userEntryIndent = -1;
+        continue;
+      }
+      if (!inHost) continue;
+      const indent = rawLine.length - rawLine.trimStart().length;
+      if (inUsers && indent <= usersIndent) {
+        inUsers = false;
+        userEntryIndent = -1;
+      }
+      if (!inUsers && /^\s{2,4}users:\s*(?:#.*)?$/.test(rawLine)) {
+        inUsers = true;
+        usersIndent = indent;
+        userEntryIndent = -1;
+        continue;
+      }
+      if (inUsers) {
+        if (userEntryIndent < 0) userEntryIndent = indent;
+        if (indent !== userEntryIndent) continue;
+        const entryMatch = rawLine.match(/^\s{4,}([^\s:#]+):/);
+        if (entryMatch) {
+          const login = entryMatch[1].replace(/^['"]|['"]$/g, '');
+          if (LOGIN_RE.test(login)) users.push(login);
+        }
+        continue;
+      }
+      const activeMatch = rawLine.match(/^\s{2,4}user:\s*([^\s#]+)/);
+      if (activeMatch) {
+        const login = activeMatch[1].replace(/^['"]|['"]$/g, '');
+        if (LOGIN_RE.test(login)) activeUser = login;
+      }
+    }
+    const ordered = [];
+    const seen = new Set();
+    for (const login of activeUser ? [activeUser, ...users] : users) {
+      const key = login.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ordered.push(login);
+    }
+    return ordered;
+  } catch {
+    return [];
+  }
+}
+
 function cliShellArgs(...args) {
   return ['env', '-u', 'GH_TOKEN', '-u', 'GITHUB_TOKEN', '-u', 'GH_DEBUG', '-u', 'GH_PROMPT_DISABLED',
     `GH_CONFIG_DIR=${githubConfigDirectory().replace(/\\/g, '/')}`, findGhExecutable().replace(/\\/g, '/'), ...args];
@@ -250,6 +313,7 @@ module.exports = {
   githubConfigDirectory,
   readHostsSignature,
   readActiveCliUser,
+  readSavedCliUsers,
   cliShellArgs,
   readCliToken,
   githubPushArgs,

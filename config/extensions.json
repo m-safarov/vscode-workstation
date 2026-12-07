@@ -154,7 +154,7 @@
   {
     "id": "workstation.git-branch-panel",
     "name": "Git Branch Panel",
-    "version": "1.18.0",
+    "version": "1.19.0",
     "description": "GitHub panel in Explorer: commit, push, pull, branches, pull requests and npm scripts under your GitHub account.",
     "category": "Other",
     "source": "local-vsix"

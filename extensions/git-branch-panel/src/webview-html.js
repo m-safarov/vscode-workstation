@@ -20,6 +20,7 @@ const RUSSIAN = {
   abortRebase: 'Отменить rebase',
   deleteBranch: 'Удалить ветку', deleteScope: 'Область удаления', scopeBoth: 'Локально и в GitHub', scopeLocal: 'Только локально', scopeRemote: 'Только в GitHub', deleteButton: 'Удалить', noBranches: 'Нет веток для удаления', active: 'активная',
   fixAuthor: 'Исправить автора и отправить', signIn: 'Войти в GitHub', signInRepo: 'Войти в GitHub', switchAccount: 'Сменить аккаунт GitHub', syncGitCredentials: 'Войти в GitHub',
+  openProfile: 'Открыть профиль на GitHub', openOnGitHub: 'Открыть в GitHub', undoLastCommit: 'Отменить последний commit', restoreBranch: 'Восстановить ветку',
   accountSignedOut: 'GitHub CLI · вход не выполнен', accountUnavailable: 'Не удалось проверить GitHub CLI', retryAccount: 'Проверить аккаунт GitHub',
   author: 'Автор commits', authorOwner: 'владелец репозитория', authorAccount: 'аккаунт GitHub CLI', authorGit: 'из git config', authorNotGitHub: 'не аккаунт GitHub: войди в GitHub', authorSignIn: 'не задан: войди в GitHub', authorNone: 'не задан: подключи репозиторий GitHub',
 };
@@ -39,6 +40,7 @@ const ENGLISH = {
   abortRebase: 'Cancel rebase',
   deleteBranch: 'Delete branch', deleteScope: 'Delete scope', scopeBoth: 'Local and GitHub', scopeLocal: 'Local only', scopeRemote: 'GitHub only', deleteButton: 'Delete', noBranches: 'No branches to delete', active: 'active',
   fixAuthor: 'Fix author and push', signIn: 'Sign in to GitHub', signInRepo: 'Sign in to GitHub', switchAccount: 'Switch GitHub account', syncGitCredentials: 'Sign in to GitHub',
+  openProfile: 'Open GitHub profile', openOnGitHub: 'Open on GitHub', undoLastCommit: 'Undo last commit', restoreBranch: 'Restore branch',
   accountSignedOut: 'GitHub CLI · signed out', accountUnavailable: 'Could not verify GitHub CLI', retryAccount: 'Check GitHub account',
   author: 'Commit author', authorOwner: 'repository owner', authorAccount: 'GitHub CLI account', authorGit: 'from git config', authorNotGitHub: 'not a GitHub account: sign in to GitHub', authorSignIn: 'not set: sign in to GitHub', authorNone: 'not set: connect a GitHub repository',
 };
@@ -48,6 +50,7 @@ const ICONS = {
   repo: '<svg class="icon-svg" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 2.5A1.5 1.5 0 0 1 4.5 1h8A1.5 1.5 0 0 1 14 2.5v10a1.5 1.5 0 0 1-1.5 1.5H5.5m-2.5-11.5v10A1.5 1.5 0 0 0 4.5 14h1m-2.5-1.5A1.5 1.5 0 0 1 4.5 11h9.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   user: '<svg class="icon-svg" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.2" r="2.7" stroke="currentColor" stroke-width="1.35"/><path d="M2.8 13.8c.7-2.4 2.7-3.8 5.2-3.8s4.5 1.4 5.2 3.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>',
   refresh: '<svg class="icon-svg" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.7h-2.7" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  externalLink: '<svg class="icon-svg" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   commit: '<svg class="icon-svg section-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.7" stroke="currentColor" stroke-width="1.45"/><path d="M1.5 8h3.8M10.7 8h3.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>',
   push: '<svg class="icon-svg section-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 12.5v-9m0 0L2.5 6M5 3.5L7.5 6M11 3.5v9m0 0L8.5 10m2.5 2.5l2.5-2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   switch: '<svg class="icon-svg section-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.7" stroke="currentColor" stroke-width="1.35"/><circle cx="4.5" cy="12.5" r="1.7" stroke="currentColor" stroke-width="1.35"/><circle cx="11.5" cy="6" r="1.7" stroke="currentColor" stroke-width="1.35"/><path d="M4.5 5.2v5.6M11.5 7.7c0 2-1.8 3-4.2 3H6.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>',
@@ -90,7 +93,8 @@ function renderBody(ui) {
       <span class="suggest-badge" id="commitSuggestionBadge"></span>
       <button class="suggest-refresh" id="commitSuggestionRefresh" type="button" title="${ui.suggestRefresh}">${ICONS.refresh}</button>
     </div>
-    <button class="btn btn-primary" id="commitButton" disabled>${ui.commit}</button>`;
+    <button class="btn btn-primary" id="commitButton" disabled>${ui.commit}</button>
+    <button class="btn btn-secondary" id="undoCommitButton" data-command="undoLastCommit" hidden>${ui.undoLastCommit}</button>`;
   const push = `
     <div class="target-summary" id="pushSummary">—</div>
     <div class="target-summary sub-summary" id="syncDirectionSummary" hidden>—</div>
@@ -134,13 +138,20 @@ function renderBody(ui) {
       <option value="remote">${ui.scopeRemote}</option>
     </select>
     <div class="branch-checklist" id="deleteChecklist"></div>
-    <button class="btn btn-danger" id="deleteButton" disabled>${ui.deleteButton}</button>`;
+    <button class="btn btn-danger" id="deleteButton" disabled>${ui.deleteButton}</button>
+    <button class="btn btn-secondary" id="restoreBranchButton" data-command="restoreBranch" hidden>${ui.restoreBranch}</button>`;
   return `
 <div class="account-card" id="accountCard" hidden>
-  <img class="account-avatar" id="accountAvatar" referrerpolicy="no-referrer" alt="" width="24" height="24" hidden>
-  <div class="account-label" aria-live="polite">
-    <strong id="accountName"></strong>
-    <span class="account-handle" id="accountHandle" hidden></span>
+  <div class="account-profile" id="accountProfile" role="button" tabindex="-1" title="${ui.openProfile}">
+    <div class="account-avatar-wrap">
+      <img class="account-avatar" id="accountAvatar" referrerpolicy="no-referrer" alt="" width="28" height="28" hidden>
+      <span class="account-initials" id="accountInitials" aria-hidden="true" hidden></span>
+      <span class="account-status-dot" id="accountStatusDot" aria-hidden="true" hidden></span>
+    </div>
+    <div class="account-label" aria-live="polite">
+      <strong id="accountName"></strong>
+      <span class="account-handle" id="accountHandle" hidden></span>
+    </div>
   </div>
   <button class="refresh-btn" id="signInAccountButton" data-command="signIn" type="button" aria-label="${ui.signIn}" title="${ui.signIn}" hidden>${ICONS.user}</button>
   <button class="refresh-btn" id="switchAccountButton" data-command="switchAccount" type="button" aria-label="${ui.switchAccount}" title="${ui.switchAccount}" hidden>${ICONS.switchAccount}</button>
@@ -170,6 +181,7 @@ function renderBody(ui) {
     <span class="chevron">${ICONS.chevron}</span>
     <span class="repo-icon" aria-hidden="true">${ICONS.repo}</span>
     <div class="repo-summary" id="repoSummary" hidden></div>
+    <button class="refresh-btn" id="openGitHubButton" data-command="openOnGitHub" title="${ui.openOnGitHub}" aria-label="${ui.openOnGitHub}" hidden>${ICONS.externalLink}</button>
     <button class="refresh-btn" data-command="fetch" title="${ui.refresh}" aria-label="${ui.refresh}">${ICONS.refresh}</button>
   </div>
   <div class="author-row" id="authorRow" hidden>

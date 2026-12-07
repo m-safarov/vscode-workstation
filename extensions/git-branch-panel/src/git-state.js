@@ -385,16 +385,21 @@ async function listWorktrees(cwd) {
 }
 
 async function readRefs(cwd) {
-  const output = await runGit(['for-each-ref', '--format=%(refname)%09%(symref:short)', 'refs/heads', 'refs/remotes'], cwd).catch(() => '');
+  const output = await runGit(
+    ['for-each-ref', '--format=%(refname)%09%(symref:short)%09%(objectname)', 'refs/heads', 'refs/remotes', 'refs/workstation-backup'],
+    cwd,
+  ).catch(() => '');
   const local = new Set();
   const remote = new Set();
   const remoteByHost = new Map();
+  const backupRefs = [];
   let originHead = '';
   for (const line of output.split(/\r?\n/)) {
     if (!line) continue;
-    const tab = line.indexOf('\t');
-    const ref = tab >= 0 ? line.slice(0, tab) : line;
-    const symref = tab >= 0 ? line.slice(tab + 1) : '';
+    const cols = line.split('\t');
+    const ref = cols[0] || '';
+    const symref = cols[1] || '';
+    const sha = (cols[2] || '').trim();
     if (ref.startsWith('refs/heads/')) {
       local.add(ref.slice('refs/heads/'.length));
     } else if (ref === 'refs/remotes/origin/HEAD') {
@@ -409,9 +414,13 @@ async function readRefs(cwd) {
       if (!remoteByHost.has(remoteName)) remoteByHost.set(remoteName, new Set());
       remoteByHost.get(remoteName).add(branchName);
       if (remoteName === 'origin') remote.add(branchName);
+    } else if (ref.startsWith('refs/workstation-backup/')) {
+      if (backupRefs.length < 20) {
+        backupRefs.push({ ref, name: ref.slice('refs/workstation-backup/'.length), sha });
+      }
     }
   }
-  return { local, remote, remoteByHost, originHead };
+  return { local, remote, remoteByHost, originHead, backupRefs };
 }
 
 async function readCurrentBranchFast(gitDir) {
@@ -507,9 +516,9 @@ function emptyState(cwd) {
   return {
     cwd, root: null, gitDir: null, repoName: '', isRepo: false, branch: null, detached: false, headShort: '',
     remote: null, remotes: [], upstream: '', upstreamRemote: '', upstreamBranch: '', isGitHub: false,
-    defaultBranch: 'main', branches: [], remoteBranches: [], changedFiles: [], diffStamp: '', conflicts: [],
+    defaultBranch: 'main', branches: [], remoteBranches: [], backupRefs: [], changedFiles: [], diffStamp: '', conflicts: [],
     mergeInProgress: false, rebaseInProgress: false,
-    hasCommits: false, remoteBranchExists: false, ahead: 0, behind: 0, error: null,
+    hasCommits: false, remoteBranchExists: false, ahead: 0, behind: 0, canUndoCommit: false, error: null,
   };
 }
 
@@ -578,6 +587,7 @@ async function collectState(cwd) {
   state.defaultBranch = defaultBranch;
   state.branches = branches;
   state.remoteBranches = remoteBranches;
+  state.backupRefs = refs.backupRefs || [];
   state.hasCommits = refs.local.has(state.branch);
   if (parsedStatus.isV2 && /^[0-9a-f]{7,}$/i.test(parsedStatus.oid)) state.headShort = parsedStatus.oid.slice(0, 7);
   state.changedFiles = changedFiles;
@@ -598,15 +608,24 @@ async function collectState(cwd) {
   const aheadBehindPromise = (parsedStatus.isV2 && parsedStatus.ahead !== null && parsedStatus.behind !== null)
     ? Promise.resolve({ ahead: parsedStatus.ahead, behind: parsedStatus.behind })
     : countAheadBehind(cwd, state.branch, refs, remote, upstreamInfo);
+  const checkLocalParent = !state.remote && state.hasCommits && !state.detached && !state.mergeInProgress && !state.rebaseInProgress;
+  const hasParentPromise = checkLocalParent
+    ? runGit(['rev-parse', '--verify', '--quiet', 'HEAD~1'], cwd).then(() => true, () => false)
+    : Promise.resolve(false);
 
-  const [diffStamp, conflicts, aheadBehind] = await Promise.all([
+  const [diffStamp, conflicts, aheadBehind, hasParent] = await Promise.all([
     computeDiffStamp(state.root, changedFiles),
     conflictsPromise,
     aheadBehindPromise,
+    hasParentPromise,
   ]);
   state.diffStamp = diffStamp;
   state.conflicts = conflicts;
   Object.assign(state, aheadBehind);
+  state.canUndoCommit = Boolean(
+    state.hasCommits && !state.detached && !state.mergeInProgress && !state.rebaseInProgress &&
+    (state.remote ? state.ahead > 0 : hasParent)
+  );
   return state;
 }
 

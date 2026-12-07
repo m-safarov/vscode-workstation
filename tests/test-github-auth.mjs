@@ -13,6 +13,8 @@ const runner = require(path.join(panelRoot, 'src/git-runner.js'));
 const { explainError } = require(path.join(panelRoot, 'src/git-errors.js'));
 const githubAuth = require('../lib/github-auth.js');
 const { getEnvironmentPaths } = require('../lib/paths.js');
+const { checkGitHubDoctor, runDoctor } = require('../lib/doctor.js');
+const setupCli = require('../bin/workstation-setup.js');
 
 function fakeExecFile(t, reply) {
   const calls = [];
@@ -275,4 +277,395 @@ test('findGitHubCli on Windows resolves gh.exe and ignores gh.cmd shims that thr
     existsSync: file => existing.has(file),
   });
   assert.equal(found, 'C:\\Program Files\\GitHub CLI\\gh.exe');
+});
+
+test('configureGitDefaultAuthor rolls back user.email atomically when saving user.name fails', () => {
+  const accountA = {
+    schema: 1,
+    login: 'alice-dev',
+    id: '10101',
+    email: '10101+alice-dev@users.noreply.github.com',
+    managedGitAuthor: {
+      login: 'alice-dev',
+      name: 'Alice Developer',
+      email: '10101+alice-dev@users.noreply.github.com',
+    },
+  };
+  const accountB = {
+    login: 'bob-builder',
+    id: '20202',
+    name: 'Bob Builder',
+    email: '20202+bob-builder@users.noreply.github.com',
+  };
+
+  // Case 1: Switching from Account A to Account B where user.name fails -> restores Account A's email
+  const switchGit = createGitState({
+    'user.name': 'Alice Developer',
+    'user.email': '10101+alice-dev@users.noreply.github.com',
+  });
+  const failNameOnSwitch = (exe, args, opts) => {
+    if (exe === 'git' && args[0] === 'config' && args[2] === '--' && args[3] === 'user.name') {
+      return { status: 4, stdout: '', stderr: 'could not lock config file' };
+    }
+    return switchGit.run(exe, args, opts);
+  };
+  assert.throws(
+    () => githubAuth.configureGitDefaultAuthor(accountB, { gitExe: 'git', run: failNameOnSwitch, previousAccount: accountA, log() {} }),
+    /could not save the GitHub author name/,
+  );
+  assert.equal(switchGit.globalConfig['user.name'], 'Alice Developer');
+  assert.equal(
+    switchGit.globalConfig['user.email'],
+    '10101+alice-dev@users.noreply.github.com',
+    'failed user.name write during account switch must restore Account A email instead of leaving Account B or unsetting',
+  );
+
+  // Case 2: Initial empty global Git config where user.name fails -> unsets newly written user.email
+  const emptyGit = createGitState();
+  const failNameOnEmpty = (exe, args, opts) => {
+    if (exe === 'git' && args[0] === 'config' && args[2] === '--' && args[3] === 'user.name') {
+      return { status: 4, stdout: '', stderr: 'could not lock config file' };
+    }
+    return emptyGit.run(exe, args, opts);
+  };
+  assert.throws(
+    () => githubAuth.configureGitDefaultAuthor(accountB, { gitExe: 'git', run: failNameOnEmpty, previousAccount: null, log() {} }),
+    /could not save the GitHub author name/,
+  );
+  assert.equal(emptyGit.globalConfig['user.email'], undefined, 'empty initial user.email is unset on user.name rollback');
+  assert.equal(emptyGit.globalConfig['user.name'], undefined);
+});
+
+test('selectGitHubAccountAction and connectGitHubFirst support keeping or switching accounts interactively', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workstation-gh-selector-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const envPaths = getEnvironmentPaths({ userProfile: path.join(root, 'User'), gitBashPath: process.execPath });
+
+  const alice = { login: 'alice-dev', id: 10101, name: 'Alice Developer' };
+  const bob = { login: 'bob-builder', id: 20202, name: 'Bob Builder' };
+
+  // Unit tests for selectGitHubAccountAction retries and defaults
+  const retryInputs = ['invalid', '2'];
+  let retryPrompts = 0;
+  const retryLogs = [];
+  const retryResult = githubAuth.selectGitHubAccountAction(alice, {
+    promptChoice: () => retryInputs[retryPrompts++],
+    log: line => retryLogs.push(line),
+  });
+  assert.equal(retryResult, 'new');
+  assert.equal(retryPrompts, 2);
+  assert.ok(retryLogs.some(line => line.includes('[Enter] Connect this account')));
+  assert.ok(retryLogs.some(line => line.includes('[2]     Connect a new GitHub account')));
+  assert.ok(retryLogs.some(line => line.includes('Please press Enter')));
+
+  let maxAttempts = 0;
+  assert.equal(githubAuth.selectGitHubAccountAction(alice, {
+    promptChoice: () => { maxAttempts++; return 'wat'; },
+    log() {},
+  }), 'keep');
+  assert.equal(maxAttempts, 5, 'defaults to keep after 5 invalid answers');
+  assert.equal(githubAuth.selectGitHubAccountAction(alice, { promptChoice: () => null, log() {} }), 'keep');
+
+  // connectGitHubFirst with promptChoice -> '' keeps Alice with 0 auth login calls
+  const gitState = createGitState({
+    'user.name': 'Alice Developer',
+    'user.email': '10101+alice-dev@users.noreply.github.com',
+  });
+  let current = alice;
+  const ghCalls = [];
+  const runFake = (exe, args, opts) => {
+    const gitReply = gitState.run(exe, args, opts);
+    if (gitReply) return gitReply;
+    if (exe === 'gh') {
+      ghCalls.push(args.join(' '));
+      if (args[0] === 'api' && args.at(-1) === 'user') {
+        return current ? { status: 0, stdout: JSON.stringify(current), stderr: '' } : { status: 1, stdout: '', stderr: '401' };
+      }
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return current
+          ? { status: 0, stdout: `Logged in to github.com account ${current.login}\n  - Token scopes: 'repo', 'workflow', 'read:user', 'user:email'\n`, stderr: '' }
+          : { status: 1, stdout: '', stderr: 'not logged in' };
+      }
+      if (args[0] === 'auth' && args[1] === 'login') {
+        assert.equal(opts.env.GH_PROMPT_DISABLED, undefined);
+        current = bob;
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      if (args[0] === 'auth' && args[1] === 'setup-git') {
+        return { status: 0, stdout: '', stderr: '' };
+      }
+    }
+    throw new Error(`Unexpected command: ${exe} ${args.join(' ')}`);
+  };
+
+  let keepPrompts = 0;
+  const kept = githubAuth.connectGitHubFirst(envPaths, {
+    ghExe: 'gh', gitExe: 'git', interactive: true, log() {},
+    promptChoice: () => { keepPrompts++; return ''; },
+    run: runFake,
+  });
+  assert.equal(keepPrompts, 1);
+  assert.equal(kept.connected, true);
+  assert.equal(kept.identity.login, 'alice-dev');
+  assert.equal(ghCalls.some(c => c.startsWith('auth login')), false, 'Enter keeps saved account without running auth login');
+  assert.equal(ghCalls.at(-1), 'auth setup-git --hostname github.com');
+
+  // connectGitHubFirst with promptChoice -> '2' switches to Bob and updates global Git author + metadata
+  ghCalls.length = 0;
+  let switchPrompts = 0;
+  const switched = githubAuth.connectGitHubFirst(envPaths, {
+    ghExe: 'gh', gitExe: 'git', interactive: true, log() {},
+    promptChoice: () => { switchPrompts++; return '2'; },
+    run: runFake,
+  });
+  assert.equal(switchPrompts, 1);
+  assert.equal(switched.connected, true);
+  assert.equal(switched.identity.login, 'bob-builder');
+  assert.equal(ghCalls.filter(c => c.startsWith('auth login --hostname github.com --git-protocol https --web --clipboard --scopes repo,workflow,read:user,user:email')).length, 1);
+  assert.equal(ghCalls.at(-1), 'auth setup-git --hostname github.com');
+  assert.equal(gitState.globalConfig['user.name'], 'Bob Builder');
+  assert.equal(gitState.globalConfig['user.email'], '20202+bob-builder@users.noreply.github.com');
+  assert.equal(githubAuth.readSavedGitHubAccount(envPaths).login, 'bob-builder');
+
+  // Non-interactive with saved account skips promptChoice and does not run auth login
+  ghCalls.length = 0;
+  let nonInteractivePrompts = 0;
+  const nonInt = githubAuth.connectGitHubFirst(envPaths, {
+    ghExe: 'gh', gitExe: 'git', interactive: false, log() {},
+    promptChoice: () => { nonInteractivePrompts++; return '2'; },
+    run: runFake,
+  });
+  assert.equal(nonInteractivePrompts, 0);
+  assert.equal(nonInt.identity.login, 'bob-builder');
+  assert.equal(ghCalls.some(c => c.startsWith('auth login')), false);
+
+  // No saved login calls auth login directly without calling promptChoice
+  current = null;
+  ghCalls.length = 0;
+  let freshPrompts = 0;
+  const fresh = githubAuth.connectGitHubFirst(envPaths, {
+    ghExe: 'gh', gitExe: 'git', interactive: true, log() {},
+    promptChoice: () => { freshPrompts++; return '2'; },
+    run: runFake,
+  });
+  assert.equal(freshPrompts, 0);
+  assert.equal(fresh.identity.login, 'bob-builder');
+  assert.equal(ghCalls.filter(c => c.startsWith('auth login')).length, 1);
+});
+
+test('bin/workstation-setup.js github command supports help, --dry-run, --json, --home, and error exitCode', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workstation-cli-github-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const helpLines = [];
+  setupCli.showHelp(text => helpLines.push(text));
+  assert.match(helpLines.join('\n'), /github\s+Connect, verify, or switch GitHub CLI account and Git author/);
+
+  const parsed = setupCli.parseArgs(['github', '--dry-run', '--json', '--home', root]);
+  assert.equal(parsed.command, 'github');
+  assert.equal(parsed.dryRun, true);
+  assert.equal(parsed.json, true);
+  assert.equal(parsed.home, root);
+
+  const savedExitCode = process.exitCode;
+  t.after(() => { process.exitCode = savedExitCode; });
+
+  // Dry-run JSON output
+  const jsonOut = [];
+  setupCli.main(['github', '--dry-run', '--json', '--home', root], {
+    platform: 'win32',
+    log: line => jsonOut.push(line),
+    error: () => {},
+    exit: () => {},
+  });
+  assert.equal(process.exitCode, 0);
+  assert.deepEqual(JSON.parse(jsonOut.join('\n')), { skipped: true, reason: 'dry-run' });
+
+  // Dry-run human output
+  const textOut = [];
+  setupCli.main(['github', '--dry-run', '--home', root], {
+    platform: 'win32',
+    log: line => textOut.push(line),
+    error: () => {},
+    exit: () => {},
+  });
+  assert.equal(process.exitCode, 0);
+  assert.match(textOut.join('\n'), /DRY-RUN/);
+
+  // Connected JSON output with --home forwarded
+  let receivedRoot = null;
+  const connOut = [];
+  setupCli.main(['github', '--json', '--home', root], {
+    platform: 'win32',
+    log: line => connOut.push(line),
+    error: () => {},
+    exit: () => {},
+    getEnvironmentPaths: customRoots => {
+      receivedRoot = customRoots?.userProfile || null;
+      return getEnvironmentPaths(customRoots);
+    },
+    connectGitHubFirst: () => ({
+      connected: true,
+      identity: { login: 'alice-dev', id: '10101', name: 'Alice Developer', email: '10101+alice-dev@users.noreply.github.com' },
+      author: { configured: true, managedGitAuthor: true },
+    }),
+  });
+  assert.equal(receivedRoot, path.resolve(root));
+  assert.equal(process.exitCode, 0);
+  assert.equal(JSON.parse(connOut.join('\n')).identity.login, 'alice-dev');
+
+  // Error path sets exitCode = 1
+  const errOut = [];
+  setupCli.main(['github', '--json', '--home', root], {
+    platform: 'win32',
+    log: line => errOut.push(line),
+    error: () => {},
+    exit: () => {},
+    connectGitHubFirst: () => { throw new Error('sign-in aborted'); },
+  });
+  assert.equal(process.exitCode, 1);
+  assert.deepEqual(JSON.parse(errOut.join('\n')), { connected: false, error: 'sign-in aborted' });
+
+  if (process.platform === 'win32') {
+    const cliPath = path.resolve(import.meta.dirname, '../bin/workstation-setup.js');
+    const spawned = childProcess.spawnSync(process.execPath, [cliPath, 'github', '--dry-run', '--json', '--home', root], { encoding: 'utf8' });
+    assert.equal(spawned.status, 0, spawned.stderr);
+    assert.deepEqual(JSON.parse(spawned.stdout), { skipped: true, reason: 'dry-run' });
+  }
+});
+
+test('checkGitHubDoctor reports healthy, missing-scopes, missing-credential-helper, mismatched-author, and signed-out states without failing offline CI', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workstation-gh-doctor-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const envPaths = getEnvironmentPaths({ userProfile: path.join(root, 'User'), gitBashPath: process.execPath });
+
+  const makeMockRun = ({
+    signedIn = true,
+    login = 'alice-dev',
+    scopes = "'repo', 'workflow', 'read:user', 'user:email'",
+    ghHelper = "\n!'C:\\Program Files\\GitHub CLI\\gh.exe' auth git-credential\n",
+    globalHelper = '',
+    gitName = 'Alice Developer',
+    gitEmail = '10101+alice-dev@users.noreply.github.com',
+  } = {}) => (exe, args, opts) => {
+    if (exe === 'gh') {
+      assert.equal(opts.env.GH_TOKEN, undefined, 'Doctor strips ambient GH_TOKEN before probing gh');
+      assert.equal(opts.env.GITHUB_TOKEN, undefined, 'Doctor strips ambient GITHUB_TOKEN before probing gh');
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return signedIn
+          ? { status: 0, stdout: `github.com\n  Logged in to github.com account ${login} (keyring)\n  - Token scopes: ${scopes}\n`, stderr: '' }
+          : { status: 1, stdout: '', stderr: 'You are not logged into any GitHub hosts.' };
+      }
+    }
+    if (exe === 'git') {
+      if (args.includes('credential.https://github.com.helper')) {
+        return ghHelper ? { status: 0, stdout: ghHelper, stderr: '' } : { status: 1, stdout: '', stderr: '' };
+      }
+      if (args.includes('credential.helper')) {
+        return globalHelper ? { status: 0, stdout: globalHelper, stderr: '' } : { status: 1, stdout: '', stderr: '' };
+      }
+      if (args.includes('user.name')) {
+        return gitName ? { status: 0, stdout: gitName + '\n', stderr: '' } : { status: 1, stdout: '', stderr: '' };
+      }
+      if (args.includes('user.email')) {
+        return gitEmail ? { status: 0, stdout: gitEmail + '\n', stderr: '' } : { status: 1, stdout: '', stderr: '' };
+      }
+    }
+    throw new Error(`Unexpected command: ${exe} ${args.join(' ')}`);
+  };
+
+  const baseOpts = {
+    findGitHubCli: () => 'gh',
+    findGitExecutable: () => 'git',
+    env: { ...process.env, GH_TOKEN: 'ambient-ci-token', GITHUB_TOKEN: 'ambient-ci-token' },
+  };
+
+  // 1. Healthy
+  const healthy = checkGitHubDoctor(envPaths, { ...baseOpts, run: makeMockRun() });
+  assert.equal(healthy.checks.every(c => c.status === 'pass'), true, JSON.stringify(healthy.checks));
+  assert.equal(healthy.activeLogin, 'alice-dev');
+  assert.deepEqual(healthy.scopesMissing, []);
+  assert.equal(healthy.hasCredentialHelper, true);
+
+  // 2. Missing scopes -> warn with gh auth refresh command, zero fail
+  const missingScopes = checkGitHubDoctor(envPaths, {
+    ...baseOpts,
+    run: makeMockRun({ scopes: "'repo', 'read:user', 'user:email'" }),
+  });
+  const scopeCheck = missingScopes.checks.find(c => c.name === 'GitHub CLI session');
+  assert.equal(scopeCheck.status, 'warn');
+  assert.match(scopeCheck.detail, /gh auth refresh --hostname github\.com --scopes repo,workflow,read:user,user:email/);
+  assert.equal(missingScopes.checks.some(c => c.status === 'fail'), false);
+
+  // 3. Missing credential helper -> warn with gh auth setup-git; fallback credential.helper with gh -> pass
+  const noHelper = checkGitHubDoctor(envPaths, {
+    ...baseOpts,
+    run: makeMockRun({ ghHelper: '', globalHelper: 'manager-core\n' }),
+  });
+  const helperCheck = noHelper.checks.find(c => c.name === 'Git HTTPS credential helper');
+  assert.equal(helperCheck.status, 'warn');
+  assert.match(helperCheck.detail, /gh auth setup-git --hostname github\.com/);
+  assert.equal(noHelper.checks.some(c => c.status === 'fail'), false);
+
+  const globalGhHelper = checkGitHubDoctor(envPaths, {
+    ...baseOpts,
+    run: makeMockRun({ ghHelper: '', globalHelper: '!/usr/bin/gh auth git-credential\n' }),
+  });
+  assert.equal(globalGhHelper.checks.find(c => c.name === 'Git HTTPS credential helper').status, 'pass');
+
+  // 4. Mismatched global Git author (panel shows bob-builder, terminal commits as alice-dev) & missing author -> warn with npm run github
+  const mismatched = checkGitHubDoctor(envPaths, {
+    ...baseOpts,
+    run: makeMockRun({ login: 'bob-builder', gitName: 'Alice Developer', gitEmail: '10101+alice-dev@users.noreply.github.com' }),
+  });
+  const mismatchCheck = mismatched.checks.find(c => c.name === 'Global Git author');
+  assert.equal(mismatchCheck.status, 'warn');
+  assert.match(mismatchCheck.detail, /@bob-builder/);
+  assert.match(mismatchCheck.detail, /npm run github/);
+  assert.equal(mismatched.checks.some(c => c.status === 'fail'), false);
+
+  const missingAuthor = checkGitHubDoctor(envPaths, {
+    ...baseOpts,
+    run: makeMockRun({ gitName: '', gitEmail: '' }),
+  });
+  const missingAuthorCheck = missingAuthor.checks.find(c => c.name === 'Global Git author');
+  assert.equal(missingAuthorCheck.status, 'warn');
+  assert.match(missingAuthorCheck.detail, /npm run github/);
+
+  // 5. Signed out & missing gh CLI -> warn (never fail!)
+  const signedOut = checkGitHubDoctor(envPaths, {
+    ...baseOpts,
+    run: makeMockRun({ signedIn: false }),
+  });
+  const sessionOut = signedOut.checks.find(c => c.name === 'GitHub CLI session');
+  assert.equal(sessionOut.status, 'warn');
+  assert.match(sessionOut.detail, /npm run github/);
+  assert.equal(signedOut.checks.some(c => c.status === 'fail'), false);
+
+  const noGh = checkGitHubDoctor(envPaths, {
+    ...baseOpts,
+    findGitHubCli: () => '',
+    run: makeMockRun(),
+  });
+  assert.equal(noGh.checks.find(c => c.name === 'GitHub CLI (gh)').status, 'warn');
+  assert.equal(noGh.checks.some(c => c.status === 'fail'), false);
+
+  // 6. runDoctor with checkGitHubLive: true preserves github-account.json info check AND runs checkGitHubDoctor
+  githubAuth.saveGitHubAccount(envPaths, {
+    login: 'alice-dev',
+    id: '10101',
+    name: 'Alice Developer',
+    email: '10101+alice-dev@users.noreply.github.com',
+  });
+  const doctorResult = runDoctor({
+    customRoots: { userProfile: path.join(root, 'User'), gitBashPath: process.execPath },
+    checkGitHubLive: true,
+    skipExtensions: true,
+    log() {},
+    ...baseOpts,
+    run: makeMockRun({ signedIn: false }),
+  });
+  assert.ok(doctorResult.checks.some(c => c.category === 'GitHub' && c.name === 'Last account confirmed by setup' && c.status === 'info'));
+  assert.ok(doctorResult.checks.some(c => c.category === 'GitHub' && c.name === 'GitHub CLI session' && c.status === 'warn'));
+  assert.equal(doctorResult.failures.some(c => c.category === 'GitHub'), false, 'GitHub warnings must never become Doctor failures');
 });

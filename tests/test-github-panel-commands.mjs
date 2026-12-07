@@ -14,7 +14,7 @@ const { GithubPanelProvider, ACTIONS } = require(path.join(panelRoot, 'src/panel
 const { renderHtml } = require(path.join(panelRoot, 'src/webview-html.js'));
 const { configureGit } = require(path.join(panelRoot, 'src/git-runner.js'));
 const identity = require(path.join(panelRoot, 'src/identity.js'));
-const { GitHubCliSession, readCliToken, githubFetchArgs, readHostsSignature, readActiveCliUser } = require(path.join(panelRoot, 'src/github-cli.js'));
+const { GitHubCliSession, readCliToken, githubFetchArgs, readHostsSignature, readActiveCliUser, readSavedCliUsers } = require(path.join(panelRoot, 'src/github-cli.js'));
 
 const ACCOUNT = { id: '583231', label: 'octocat' };
 const NOREPLY = '583231+octocat@users.noreply.github.com';
@@ -620,15 +620,24 @@ test('A command the panel ignores still answers with state, so the buttons never
 });
 
 test('Pull Request, Commit, Push, Pull and Scoped Delete actions exist cleanly without Prettier or vscode.git coupling', () => {
-  assert.deepEqual(Object.keys(ACTIONS).sort(), ['abortOperation', 'commit', 'connectGitHub', 'createPullRequest', 'deleteBranches', 'fetch', 'fixAuthor', 'initRepository', 'newBranch', 'pullBranch', 'push', 'resolveConflicts', 'signIn', 'signInRepo', 'switchAccount', 'switchBranch', 'syncBranch', 'syncGitCredentials']);
+  assert.deepEqual(Object.keys(ACTIONS).sort(), [
+    'abortOperation', 'commit', 'connectGitHub', 'createPullRequest', 'deleteBranches', 'fetch', 'fixAuthor',
+    'initRepository', 'newBranch', 'openOnGitHub', 'openProfile', 'pullBranch', 'push', 'resolveConflicts',
+    'restoreBranch', 'signIn', 'signInRepo', 'switchAccount', 'switchBranch', 'syncBranch', 'syncGitCredentials',
+    'undoLastCommit',
+  ]);
   const html = renderHtml();
   assert.match(html, /id="commitButton"[^>]*>Commit</);
+  assert.match(html, /id="undoCommitButton" data-command="undoLastCommit"/);
   assert.match(html, /id="pushButton"[^>]*>Push</);
   assert.match(html, /id="syncButton" data-command="syncBranch">Pull</);
   assert.match(html, /id="createPrButton"/);
   assert.match(html, /id="deleteScope"/);
+  assert.match(html, /id="restoreBranchButton" data-command="restoreBranch"/);
   assert.match(html, /id="commitSuggestionBar"/);
   assert.match(html, /id="repoCard"/);
+  assert.match(html, /id="openGitHubButton" data-command="openOnGitHub"/);
+  assert.match(html, /id="accountProfile"[\s\S]*id="accountAvatar"[\s\S]*id="accountInitials"[\s\S]*id="accountStatusDot"/);
   assert.doesNotMatch(html, /ext-footer/);
   const panelPkg = require(path.join(panelRoot, 'package.json'));
   assert.ok(panelPkg.contributes.menus['view/title'].some(m => m.command === 'workstationGithubPanel.refresh' && m.when === 'view == workstationGithubPanel'));
@@ -639,8 +648,14 @@ test('Pull Request, Commit, Push, Pull and Scoped Delete actions exist cleanly w
     const source = fs.readFileSync(path.join(panelRoot, file), 'utf8');
     assert.doesNotMatch(source, /prettier|formatBeforeCommit|executeFormatDocumentProvider/i, file);
     assert.doesNotMatch(source, /getAPI\(|vscode\.git|\.gif|\.mp4/, file);
-    // Only the npm scripts view opens a browser: the dev server address.
-    if (file !== 'src/npm-scripts.js') assert.doesNotMatch(source, /openExternal/, file);
+    // Only the npm scripts view (dev server URL) and panel-provider.js (validated https://github.com/ URLs) open external URLs.
+    if (file !== 'src/npm-scripts.js' && file !== 'src/panel-provider.js') {
+      assert.doesNotMatch(source, /openExternal/, file);
+    } else if (file === 'src/panel-provider.js') {
+      assert.equal((source.match(/openExternal/g) || []).length, 4, 'panel-provider.js only uses openExternal inside openProfile and openOnGitHub');
+      assert.match(source, /async function openProfile[\s\S]*?GITHUB_LOGIN_RE\.test\(login\)[\s\S]*?https:\/\/github\.com\/\$\{encodeURIComponent\(login\)\}[\s\S]*?openExternal/);
+      assert.match(source, /async function openOnGitHub[\s\S]*?parseGitHubRemote\(state\.remote\)[\s\S]*?https:\/\/github\.com\/\$\{encodeURIComponent\(gh\.owner\)\}\/\$\{encodeURIComponent\(gh\.repository\)\}[\s\S]*?openExternal/);
+    }
   }
   for (const text of ['GitHub подключён', 'нет изменений', 'Автор:']) assert.equal(html.includes(text), false, text);
 });
@@ -870,4 +885,222 @@ test('GithubPanelProvider marks dirtyWhileHidden when hidden while a debounced r
   view.visible = true;
   onVisibility();
   assert.equal(refreshCount, 1, 'reopening fresh clean panel within TTL does not trigger redundant refresh');
+});
+
+test('identityFromSession validates trusted GitHub avatar URLs with query params, preserves exact string, and rejects untrusted URLs', () => {
+  const validUrls = [
+    'https://avatars.githubusercontent.com/u/583231?v=4',
+    'https://avatars.githubusercontent.com/u/583231?v=4&s=64',
+    'https://avatars.githubusercontent.com/u/583231?s=64&v=4',
+    'https://avatars.githubusercontent.com/u/583231',
+  ];
+  for (const avatarUrl of validUrls) {
+    const parsed = identity.identityFromSession({ account: { id: '583231', label: 'octocat', name: 'Octo Cat', avatarUrl } });
+    assert.equal(parsed?.avatarUrl, avatarUrl, 'preserves exact original trusted URL: ' + avatarUrl);
+  }
+
+  const invalidUrls = [
+    'https://avatars.githubusercontent.com/u/999999?v=4',
+    'https://avatars.githubusercontent.com/u/583231/extra?v=4',
+    'http://avatars.githubusercontent.com/u/583231?v=4',
+    'https://avatars.githubusercontent.com:8443/u/583231?v=4',
+    'https://user@avatars.githubusercontent.com/u/583231?v=4',
+    'https://user:secret@avatars.githubusercontent.com/u/583231?v=4',
+    'https://evil.example/u/583231?v=4',
+    'https://avatars.githubusercontent.com.evil.example/u/583231?v=4',
+    'javascript:alert(1)',
+    'not a valid url',
+  ];
+  for (const avatarUrl of invalidUrls) {
+    const parsed = identity.identityFromSession({ account: { id: '583231', label: 'octocat', name: 'Octo Cat', avatarUrl } });
+    assert.ok(parsed, 'valid account still resolves when avatar URL is rejected: ' + avatarUrl);
+    assert.equal(Object.hasOwn(parsed, 'avatarUrl'), false, 'untrusted avatar URL must be omitted: ' + avatarUrl);
+    assert.equal(parsed.login, 'octocat');
+    assert.equal(parsed.email, NOREPLY);
+  }
+});
+
+test('readSavedCliUsers parses github.com users and active user with indent awareness and deduplication', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-saved-users-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(await readSavedCliUsers(dir), [], 'missing hosts.yml returns empty list');
+
+  const hostsFile = path.join(dir, 'hosts.yml');
+  fs.writeFileSync(hostsFile, [
+    'enterprise.example.com:',
+    '  user: corp-user',
+    '  users:',
+    '    corp-user:',
+    '      oauth_token: gho_corp',
+    'github.com:',
+    '  git_protocol: https',
+    '  users:',
+    '    # comment inside users block',
+    '    monalisa:',
+    '      oauth_token: gho_fake_monalisa',
+    '      nested_key: ignored',
+    '    octocat:',
+    '      oauth_token: gho_fake_octocat',
+    '    bad/login:',
+    '      oauth_token: ignored',
+    '    hubot:',
+    '  user: octocat',
+    '',
+  ].join('\n'));
+  assert.deepEqual(await readSavedCliUsers(dir), ['octocat', 'monalisa', 'hubot']);
+
+  fs.writeFileSync(hostsFile, 'github.com:\n  git_protocol: https\n  user: single-user\n');
+  assert.deepEqual(await readSavedCliUsers(dir), ['single-user']);
+
+  fs.writeFileSync(hostsFile, 'github.com:\n  users:\n    octocat:\n    MonaLisa:\n  user: OctoCat\n');
+  assert.deepEqual(await readSavedCliUsers(dir), ['OctoCat', 'MonaLisa']);
+});
+
+test('switchAccount QuickPick offers new login for single account, direct switch for 2+ accounts, and cancels cleanly', async t => {
+  const repo = fakeRepository(t);
+  withFakeGit(t, repo);
+
+  const createSwitchPanel = ({ savedUsers, pickItem, withQuickPick = true }) => {
+    const commands = [];
+    const messages = [];
+    const quickPickCalls = [];
+    const windowObj = {
+      async showWarningMessage(_text, _options, button) { return button; },
+    };
+    if (withQuickPick) {
+      windowObj.showQuickPick = async (items, options) => {
+        quickPickCalls.push({ items, options });
+        return typeof pickItem === 'function' ? pickItem(items) : pickItem;
+      };
+    }
+    const vscode = {
+      env: { language: 'en' },
+      window: windowObj,
+      workspace: { workspaceFolders: [{ uri: { fsPath: repo.root } }], textDocuments: [] },
+    };
+    const provider = new GithubPanelProvider(vscode, { globalState: memento() }, undefined, {
+      authentication: { async getSession() { return { account: ACCOUNT }; } },
+      readSavedCliUsers: async () => savedUsers,
+      openTerminalCommand(command) { commands.push(command); return true; },
+    });
+    t.after(() => provider.dispose());
+    provider.resolveWebviewView({ webview: { postMessage: m => messages.push(m), onDidReceiveMessage: () => ({ dispose() {} }) } });
+    return { provider, commands, messages, quickPickCalls };
+  };
+
+  // 1. Single saved account -> only offers "Sign in to a new GitHub account" and runs auth login + auth setup-git
+  const single = createSwitchPanel({
+    savedUsers: ['octocat'],
+    pickItem: items => items[0],
+  });
+  await single.provider.handleMessage({ command: 'switchAccount' });
+  assert.equal(single.quickPickCalls.length, 1);
+  assert.equal(single.quickPickCalls[0].items.length, 1);
+  assert.equal(single.quickPickCalls[0].items[0].action, 'new-login');
+  assert.match(single.quickPickCalls[0].items[0].label, /Sign in to a new GitHub account/);
+  assert.equal(single.commands.length, 1);
+  assert.match(single.commands[0], /auth login -h github\.com .*&& .*auth setup-git -h github\.com/);
+  assert.equal(single.provider.pendingAuthRefresh, true);
+
+  // 2. Multiple saved accounts -> excludes active account, offers direct switch + new login, runs auth switch -u <other> + auth setup-git
+  const multi = createSwitchPanel({
+    savedUsers: ['octocat', 'monalisa', 'hubot'],
+    pickItem: items => items.find(item => item.user === 'monalisa'),
+  });
+  await multi.provider.handleMessage({ command: 'switchAccount' });
+  assert.equal(multi.quickPickCalls.length, 1);
+  assert.deepEqual(
+    multi.quickPickCalls[0].items.map(item => item.action === 'switch-user' ? item.user : item.action),
+    ['monalisa', 'hubot', 'new-login'],
+  );
+  assert.equal(multi.commands.length, 1);
+  assert.match(multi.commands[0], /auth switch -h github\.com -u monalisa .*&& .*auth setup-git -h github\.com/);
+  assert.equal(multi.provider.pendingAuthRefresh, true);
+  assert.ok(multi.messages.some(m => m.type === 'notice' && m.level === 'info' && /@monalisa/.test(m.text)));
+
+  // 3. Cancelling QuickPick launches nothing and leaves pendingAuthRefresh false
+  const cancelled = createSwitchPanel({
+    savedUsers: ['octocat', 'monalisa'],
+    pickItem: () => undefined,
+  });
+  await cancelled.provider.handleMessage({ command: 'switchAccount' });
+  assert.equal(cancelled.quickPickCalls.length, 1);
+  assert.deepEqual(cancelled.commands, []);
+  assert.equal(cancelled.provider.pendingAuthRefresh, false);
+
+  // 4. Legacy fallback when showQuickPick is unavailable
+  const fallback = createSwitchPanel({
+    savedUsers: ['octocat', 'monalisa'],
+    withQuickPick: false,
+  });
+  await fallback.provider.handleMessage({ command: 'switchAccount' });
+  assert.equal(fallback.commands.length, 1);
+  assert.match(fallback.commands[0], /auth switch -h github\.com/);
+});
+
+test('openProfile and openOnGitHub open validated GitHub URLs and reject invalid logins or non-GitHub remotes', async t => {
+  const createBrowserPanel = (repo, options = {}) => {
+    const opened = [];
+    const messages = [];
+    const vscode = {
+      env: {
+        language: 'en',
+        async openExternal(uri) { opened.push(uri.value); return true; },
+      },
+      Uri: { parse: value => ({ value }) },
+      window: { async showWarningMessage(_text, _options, button) { return button; } },
+      workspace: { workspaceFolders: [{ uri: { fsPath: repo.root } }], textDocuments: [] },
+    };
+    const provider = new GithubPanelProvider(vscode, { globalState: memento() }, undefined, {
+      authentication: { async getSession() { return options.account === null ? null : { account: options.account || ACCOUNT }; } },
+    });
+    t.after(() => provider.dispose());
+    provider.resolveWebviewView({ webview: { postMessage: m => messages.push(m), onDidReceiveMessage: () => ({ dispose() {} }) } });
+    return { provider, opened, messages };
+  };
+
+  const repo = fakeRepository(t, { branch: 'feat/ui', local: ['main', 'feat/ui'], remoteBranches: ['main', 'feat/ui'], upstream: 'origin/feat/ui' });
+  withFakeGit(t, repo);
+  const panel = createBrowserPanel(repo);
+
+  // openProfile with explicit login, @-prefixed login, and active-account fallback (non-blocking even when busy)
+  await panel.provider.handleMessage({ command: 'openProfile', login: 'octocat' });
+  await panel.provider.handleMessage({ command: 'openProfile', login: '@monalisa' });
+  panel.provider.busy = true;
+  await panel.provider.handleMessage({ command: 'openProfile' });
+  panel.provider.busy = false;
+  assert.deepEqual(panel.opened, [
+    'https://github.com/octocat',
+    'https://github.com/monalisa',
+    'https://github.com/octocat',
+  ]);
+  assert.equal(panel.messages.filter(m => m.type === 'state').length, 0, 'openProfile never forces a blocking state refresh');
+
+  // openProfile rejects invalid logins
+  panel.opened.length = 0;
+  for (const bad of ['../evil', 'bad/user', '-leading', 'user?x=1', 'user#hash', 'a'.repeat(40)]) {
+    await panel.provider.handleMessage({ command: 'openProfile', login: bad });
+  }
+  assert.deepEqual(panel.opened, [], 'invalid GitHub logins must never call openExternal');
+
+  // openOnGitHub with remoteBranchExists === true opens /tree/<branch>
+  await panel.provider.handleMessage({ command: 'openOnGitHub' });
+  assert.deepEqual(panel.opened, ['https://github.com/octocat/demo/tree/feat/ui']);
+
+  // openOnGitHub with remoteBranchExists === false opens repository root
+  const localOnly = fakeRepository(t, { branch: 'local-only', local: ['main', 'local-only'], remoteBranches: ['main'], upstream: '' });
+  withFakeGit(t, localOnly);
+  const localPanel = createBrowserPanel(localOnly);
+  await localPanel.provider.handleMessage({ command: 'openOnGitHub' });
+  assert.deepEqual(localPanel.opened, ['https://github.com/octocat/demo']);
+
+  // openOnGitHub refuses non-GitHub remote and missing remote
+  for (const badRemote of ['https://gitlab.com/octocat/demo.git', null]) {
+    const nonGh = fakeRepository(t, { remote: badRemote, remoteBranches: badRemote ? ['main'] : [], upstream: '' });
+    withFakeGit(t, nonGh);
+    const nonGhPanel = createBrowserPanel(nonGh);
+    await nonGhPanel.provider.handleMessage({ command: 'openOnGitHub' });
+    assert.deepEqual(nonGhPanel.opened, [], 'non-GitHub remote must not call openExternal');
+    assert.ok(errors(nonGhPanel.messages).some(m => /not connected to a GitHub repository/i.test(m.text)));
+  }
 });

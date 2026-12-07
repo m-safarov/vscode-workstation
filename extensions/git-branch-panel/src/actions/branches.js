@@ -336,13 +336,109 @@ async function deleteOne(panel, cwd, item, stamp, backups) {
   return { localDeleted, remoteDeleted, error: problems.join('; ') };
 }
 
+function parseBackupBranchName(ref) {
+  const raw = String(ref || '').startsWith('refs/workstation-backup/')
+    ? ref.slice('refs/workstation-backup/'.length)
+    : String(ref || '');
+  const stripped = raw.replace(/-\d{8}[T-]\d{6}(?:-github)?(?:-[0-9a-f-]{8,})?$/i, '');
+  return stripped || raw || 'restored-branch';
+}
+
+async function listBackupRefs(cwd) {
+  const output = await runGit(
+    ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(objectname)%09%(subject)', 'refs/workstation-backup'],
+    cwd,
+  ).catch(() => '');
+  const entries = [];
+  for (const line of output.split(/\r?\n/)) {
+    if (!line) continue;
+    const cols = line.split('\t');
+    const ref = (cols[0] || '').trim();
+    const sha = (cols[1] || '').trim();
+    const subject = cols.slice(2).join('\t').trim();
+    if (ref.startsWith('refs/workstation-backup/') && sha) {
+      entries.push({ ref, sha, subject });
+    }
+  }
+  return entries;
+}
+
+async function resolveFreeBranchName(cwd, candidate) {
+  if (!await resolveSha(cwd, 'refs/heads/' + candidate)) return { name: candidate, existed: false };
+  let target = `${candidate}-restored`;
+  let suffix = 2;
+  while (await resolveSha(cwd, 'refs/heads/' + target)) {
+    target = `${candidate}-restored-${suffix++}`;
+  }
+  return { name: target, existed: true };
+}
+
+async function restoreBranch(panel, request = {}) {
+  const cwd = panel.workspaceRoot();
+  const entries = await listBackupRefs(cwd);
+  if (!entries.length) {
+    throw new PanelError(tr('Нет резервных копий удалённых веток.', 'No deleted-branch backups were found.'));
+  }
+  let entry = null;
+  if (typeof request?.ref === 'string' && request.ref.startsWith('refs/workstation-backup/')) {
+    entry = entries.find(item => item.ref === request.ref);
+    if (!entry) {
+      throw new PanelError(tr('Резервная копия ветки не найдена.', 'The branch backup was not found.'));
+    }
+  } else if (entries.length === 1) {
+    entry = entries[0];
+  } else if (typeof panel.vscode?.window?.showQuickPick === 'function') {
+    const items = entries.map(item => ({
+      label: parseBackupBranchName(item.ref),
+      description: `${item.sha.slice(0, 7)} ${item.subject}`.trim(),
+      entry: item,
+    }));
+    const picked = await panel.vscode.window.showQuickPick(items, {
+      placeHolder: tr('Выбери резервную копию ветки для восстановления', 'Choose a branch backup to restore'),
+    });
+    if (!picked) return;
+    entry = picked.entry || entries.find(item => item.ref === picked.ref) || null;
+    if (!entry) return;
+  } else {
+    entry = entries[0];
+  }
+
+  const candidate = parseBackupBranchName(entry.ref);
+  const resolved = await resolveFreeBranchName(cwd, candidate);
+  let targetName = resolved.name;
+  if (resolved.existed && typeof panel.vscode?.window?.showInputBox === 'function') {
+    const entered = await panel.vscode.window.showInputBox({
+      prompt: tr(
+        `Ветка "${candidate}" уже существует. Введи имя для восстановленной ветки:`,
+        `Branch "${candidate}" already exists. Enter a name for the restored branch:`,
+      ),
+      value: targetName,
+    });
+    if (entered === undefined) return;
+    targetName = entered;
+  }
+  targetName = await checkBranchName(cwd, targetName);
+  if (await resolveSha(cwd, 'refs/heads/' + targetName)) {
+    throw new PanelError(tr(`Ветка "${targetName}" уже есть.`, `Branch "${targetName}" already exists.`));
+  }
+  panel.progress(tr(`Восстановление ветки "${targetName}"…`, `Restoring branch "${targetName}"…`));
+  await runGit(['branch', '--', targetName, entry.sha], cwd, VISIBLE);
+  const createdSha = (await resolveSha(cwd, 'refs/heads/' + targetName) || '').trim();
+  if (createdSha !== entry.sha) {
+    throw new PanelError(tr('Не удалось подтвердить восстановление ветки.', 'Could not verify the restored branch.'));
+  }
+  await runGit(['update-ref', '-d', entry.ref, entry.sha], cwd).catch(() => {});
+  panel.notice('ok', tr(`Ветка "${targetName}" восстановлена.`, `Branch "${targetName}" restored.`), { sticky: true });
+}
+
 function deletionReport(deleted, failed, backups, keptBranch) {
   let notes = '';
   if (backups.length) notes += tr(' Резервная копия: ', ' Backup: ') + backups.map(backup => backup.ref).join(', ') + '.';
   if (keptBranch) notes += tr(` Изменения ветки "${keptBranch}" сохранены в git stash.`, ` Changes of "${keptBranch}" are kept in git stash.`);
   const done = tr('Удалено: ', 'Deleted: ') + (deleted.join(', ') || tr('нет', 'none'));
-  if (!failed.length) return { level: 'ok', text: done + '.' + notes, sticky: Boolean(notes) };
-  return { level: 'warn', text: done + tr('. Не удалось: ', '. Failed: ') + failed.map(item => `${item.name} (${item.error})`).join('; ') + notes };
+  const restoreExtra = backups.length > 0 ? { action: 'restoreBranch', actionPayload: { ref: backups[0].ref } } : {};
+  if (!failed.length) return { level: 'ok', text: done + '.' + notes, sticky: Boolean(notes), ...restoreExtra };
+  return { level: 'warn', text: done + tr('. Не удалось: ', '. Failed: ') + failed.map(item => `${item.name} (${item.error})`).join('; ') + notes, ...restoreExtra };
 }
 
 // Deletes branch(es) according to explicit scope ('local' | 'remote' | 'both').
@@ -379,7 +475,11 @@ async function deleteBranches(panel, request) {
   }
   if (scope !== 'local') await tryFetch(cwd, state.remote, remoteName, panel);
   const report = deletionReport(deleted, failed, backups, keptBranch);
-  panel.notice(report.level, report.text, report.sticky ? { sticky: true } : {});
+  const extra = {};
+  if (report.sticky) extra.sticky = true;
+  if (report.action) extra.action = report.action;
+  if (report.actionPayload) extra.actionPayload = report.actionPayload;
+  panel.notice(report.level, report.text, extra);
 }
 
-module.exports = { newBranch, switchBranch, deleteBranches, findSafeSwitchTarget };
+module.exports = { newBranch, switchBranch, deleteBranches, restoreBranch, deletionReport, findSafeSwitchTarget };

@@ -272,6 +272,8 @@ function selectAllFiles(checked) {
 function updateRepoSummary(current) {
   const card = byId('repoCard');
   const summary = byId('repoSummary');
+  const openGitHub = byId('openGitHubButton');
+  if (openGitHub) openGitHub.hidden = !current || !current.isRepo || Boolean(current.error) || !current.isGitHub;
   if (!summary) return;
   if (!current || !current.isRepo || current.error) {
     summary.hidden = true;
@@ -492,13 +494,45 @@ function updateRepoProblem(current) {
   byId('startRow').hidden = current.isRepo || !current.cwd;
 }
 
+function accountInitials(name, login) {
+  const source = String(name || '').trim() || String(login || '').trim().replace(/^@+/, '');
+  if (!source) return '';
+  const parts = source.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (Array.from(parts[0])[0] + Array.from(parts[1])[0]).toUpperCase();
+  }
+  const single = parts[0] || source;
+  return Array.from(single).slice(0, 2).join('').toUpperCase();
+}
+
 function showAccount({ account, unavailable }) {
   byId('accountCard').hidden = false;
   const avatar = byId('accountAvatar');
   const avatarUrl = account?.avatarUrl;
-  if (avatarUrl) avatar.src = avatarUrl;
-  else avatar.removeAttribute('src');
-  avatar.hidden = !avatarUrl;
+  if (avatar) {
+    if (avatarUrl) avatar.src = avatarUrl;
+    else if (typeof avatar.removeAttribute === 'function') avatar.removeAttribute('src');
+    else delete avatar.src;
+    avatar.hidden = !avatarUrl;
+  }
+  const initials = byId('accountInitials');
+  if (initials) {
+    initials.textContent = account ? accountInitials(account.name, account.login) : '';
+    initials.hidden = !account || Boolean(avatarUrl);
+  }
+  const statusDot = byId('accountStatusDot');
+  if (statusDot) statusDot.hidden = !account;
+  const profile = byId('accountProfile');
+  if (profile) {
+    if (profile.dataset) profile.dataset.login = account?.login || '';
+    profile.className = 'account-profile' + (account ? ' clickable' : '');
+    profile.tabIndex = account ? 0 : -1;
+    profile.title = account ? (UI.openProfile || 'Open GitHub profile') : '';
+    if (typeof profile.setAttribute === 'function') {
+      profile.setAttribute('tabindex', account ? '0' : '-1');
+      profile.setAttribute('aria-label', account ? (UI.openProfile || 'Open GitHub profile') + ' @' + account.login : '');
+    }
+  }
   byId('accountName').textContent = account?.name || (unavailable ? UI.accountUnavailable : UI.accountSignedOut);
   const handle = byId('accountHandle');
   handle.textContent = account ? '@' + account.login + ' · GitHub CLI' : '';
@@ -573,11 +607,22 @@ function applyState(next) {
 
 function renderControls() {
   document.querySelectorAll('button, input, select, textarea').forEach(element => { element.disabled = busy; });
+  const undoBtn = byId('undoCommitButton');
+  const restoreBtn = byId('restoreBranchButton');
+  if (!state || state.error) {
+    if (undoBtn) undoBtn.hidden = true;
+    if (restoreBtn) restoreBtn.hidden = true;
+  }
   if (busy || !state || state.error) return;
   fileInputs().forEach(input => { input.disabled = input.dataset.secret === 'true'; });
   updateSelectAll();
   byId('selectAll').disabled = selectableFiles().length === 0;
   byId('commitButton').disabled = checkedFiles().length === 0 || !byId('commitMessage').value.trim();
+  if (undoBtn) {
+    const canUndo = Boolean(state && !state.error && state.hasCommits && !state.detached && !state.mergeInProgress && !state.rebaseInProgress && (state.ahead > 0 || state.canUndoCommit === true));
+    undoBtn.hidden = !canUndo;
+    undoBtn.disabled = !canUndo;
+  }
   byId('pushButton').disabled = !canPush(state);
   byId('syncButton').disabled = !canPull(state);
   byId('pullButton').disabled = !byId('pullSource').value;
@@ -589,6 +634,14 @@ function renderControls() {
   if (prBtn) prBtn.disabled = !state.isGitHub || !prHead || !prBase || prHead === prBase || !prTitle;
   byId('deleteButton').disabled = deleteSelection().length === 0;
   byId('deleteButton').textContent = UI.deleteButton + (deleteSelection().length ? ' (' + deleteSelection().length + ')' : '');
+  if (restoreBtn) {
+    const backupCount = Array.isArray(state?.backupRefs) ? state.backupRefs.length : 0;
+    restoreBtn.hidden = backupCount === 0;
+    restoreBtn.disabled = backupCount === 0;
+    restoreBtn.textContent = backupCount > 0
+      ? (UI.restoreBranch || 'Restore branch') + ' (' + backupCount + ')'
+      : (UI.restoreBranch || 'Restore branch');
+  }
 }
 
 function hideNoticeLater() {
@@ -617,6 +670,7 @@ function showNotice(message) {
   action.hidden = !message.action;
   action.textContent = message.action ? (UI[message.action] || message.action) : '';
   action.dataset.command = message.action || '';
+  action.dataset.payload = message.actionPayload ? JSON.stringify(message.actionPayload) : '';
   if (message.clear) {
     const targets = Array.isArray(message.clear) ? message.clear : [message.clear];
     for (const id of targets) {
@@ -630,14 +684,21 @@ function showNotice(message) {
 function onClick(event) {
   const commandButton = event.target.closest('[data-command]');
   if (commandButton) {
-    event.stopPropagation();
+    if (typeof event.stopPropagation === 'function') event.stopPropagation();
     const cmd = commandButton.dataset.command;
     if (cmd === 'stashAndPull') {
       runAction(lastPullAction.command || 'syncBranch', Object.assign({}, lastPullAction.data || {}, { stashFirst: true }));
       return;
     }
     if (cmd === 'syncBranch') lastPullAction = { command: 'syncBranch', data: {} };
-    if (cmd) runAction(cmd);
+    if (cmd) {
+      let payload;
+      if (commandButton.dataset && commandButton.dataset.payload) {
+        try { payload = JSON.parse(commandButton.dataset.payload); } catch {}
+      }
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) runAction(cmd, payload);
+      else runAction(cmd);
+    }
     return;
   }
   const choose = event.target.closest('[data-choose]');
@@ -682,6 +743,27 @@ function wireControls() {
       if (!hideWhenPointerLeaves) return;
       hideWhenPointerLeaves = false;
       byId('notice').hidden = true;
+    });
+  }
+  const avatar = byId('accountAvatar');
+  if (avatar && typeof avatar.addEventListener === 'function') {
+    avatar.addEventListener('error', () => {
+      avatar.hidden = true;
+      const initials = byId('accountInitials');
+      if (initials && initials.textContent) initials.hidden = false;
+    });
+  }
+  const profile = byId('accountProfile');
+  if (profile && typeof profile.addEventListener === 'function') {
+    const openAccountProfile = () => {
+      const login = profile.dataset && profile.dataset.login;
+      if (login) vscode.postMessage({ command: 'openProfile', login });
+    };
+    profile.addEventListener('click', openAccountProfile);
+    profile.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      openAccountProfile();
     });
   }
   const repoToggle = byId('repoToggle');

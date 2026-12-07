@@ -1,8 +1,8 @@
 # VS Code Workstation
 
-Профиль Visual Studio Code Stable (v4.1.2) для Windows 10/11 и macOS под проекты на React, Next.js, TypeScript, Node.js и Tailwind CSS. В комплект входят **Git Branch Panel**, **Aster Atelier**, **Workstation Stability**, **Calm TypeScript** и расширения из Visual Studio Marketplace.
+Профиль Visual Studio Code Stable (v4.1.3) для Windows 10/11 и macOS под проекты на React, Next.js, TypeScript, Node.js и Tailwind CSS. В комплект входят **Git Branch Panel**, **Aster Atelier**, **Workstation Stability**, **Calm TypeScript** и расширения из Visual Studio Marketplace.
 
-[Установка на Windows](#две-команды-powershell) · [Установка на MacBook с AI-агентом](#macbook--установка-с-ai-агентом) · [Что нового в 4.1.2](#что-нового-в-412)
+[Установка на Windows](#две-команды-powershell) · [Установка на MacBook с AI-агентом](#macbook--установка-с-ai-агентом) · [Что нового в 4.1.3](#что-нового-в-413)
 
 ## Две команды PowerShell
 
@@ -89,8 +89,10 @@ https://github.com/m-safarov/vscode-workstation
 
 Настройки macOS применяет `scripts/macos-setup.cjs`. Установку инструментов и расширений выполняет агент. Подтверждение входа остаётся за пользователем. [VS Code для macOS](https://code.visualstudio.com/docs/setup/mac) · [Вход в GitHub CLI](https://cli.github.com/manual/gh_auth_login)
 
-## Что нового в 4.1.2
+## Что нового в 4.1.3
 
+- **Интерактивный выбор аккаунта GitHub `[Enter / 2]`, отдельная команда `npm run github` и проверки GitHub в Doctor:** если в `GitHub CLI` (`gh`) уже сохранён вход, установщик (`bootstrap.ps1` и CLI) в интерактивном терминале предлагает нажать `Enter`, чтобы оставить текущий аккаунт, или `2`, чтобы сразу войти в другой через браузер. Для отдельного подключения или смены аккаунта добавлена команда `npm run github` (`workstation-setup github`), а `npm run doctor` дополнительно проверяет установку `gh`, активную сессию и нужные права токена, HTTPS credential helper Git и согласованность глобального автора Git.
+- **Обновлённая панель GitHub (`Git Branch Panel` 1.19.0):** карточка профиля показывает аватар с автоматическим переходом на инициалы при отсутствии или ошибке загрузки изображения и индикатор активного входа, клик или `Enter` по профилю открывает его на GitHub, кнопка смены аккаунта открывает умный QuickPick (переключение между сохранёнными аккаунтами `gh` или вход в новый), добавлены **Открыть в GitHub** для текущего репозитория/ветки, **Отменить последний commit** (`git reset --soft HEAD~1` только для неотправленных не-merge и не-корневых коммитов с полным сохранением правок в файлах) и восстановление удалённой неслитой ветки в один клик из резервной копии (`refs/workstation-backup/`).
 - **Часто используемые подсказки и встроенный автоимпорт Node.js без лишней настройки:** для `[javascript]`, `[javascriptreact]`, `[typescript]` и `[typescriptreact]` включён режим `"editor.snippetSuggestions": "inline"`, а глобально — `"editor.suggest.matchOnWordStartOnly": true`, `"editor.suggest.localityBonus": true`, `"editor.suggestSelection": "recentlyUsedByPrefix"` и `"editor.suggest.shareSuggestSelections": true`. Браузерные и Node.js API, сниппеты (`log`/`clg`/`rfc`/`rafce`) и автоимпорты (`zod`, `react`, локальные файлы) остаются полностью доступными, а чаще всего выбираемые варианты запоминаются между проектами и автоматически оказываются сверху. Дополнительно **Workstation Stability** даёт готовый автоимпорт и подсказки встроенных модулей Node.js (`pbkdf2Sync` из `node:crypto`, `readFileSync` из `node:fs`, `process.`, `Buffer.`, `node:*`) даже в обычных папках без `@types/node` и автоматически уступает нативному TypeScript, когда `@types/node` установлен.
 - **Настройки применяются сразу после перезапуска без «Разрешить» и Ограниченного режима:** `security.workspace.trust.enabled: false` и поддержка untrusted workspaces во всех четырёх локальных расширениях (`Workstation Stability`, `Aster Atelier`, `Calm TypeScript`, `Git Branch Panel`) гарантируют, что темы, шрифты, форматирование, диагностика и Google Chat работают сразу при открытии VS Code и никогда не пропадают после рестарта.
 - **Тихий Vitest и YAML без лишних окон:** расширение Vitest автоматически обнаруживает и запускает тесты в проектах с установленным `vitest`, но полностью молчит в обычных Vite- и не-Vitest-папках (без уведомлений `Vitest not found`). Отдельная телеметрия Red Hat YAML и crash reporter отключены.
@@ -109,19 +111,20 @@ https://github.com/m-safarov/vscode-workstation
 
 ## GitHub
 
-Установщик проверяет и подключает GitHub CLI **первым шагом** в терминале — до загрузки и настройки профиля. При первом запуске `gh` открывает официальный вход GitHub в браузере; следующие запуски используют сохранённую сессию и проверяют необходимые права токена. Установщик сразу записывает подтверждённые имя и GitHub noreply-адрес **вашего** аккаунта для новых терминалов (сохраняя отдельно заданного пользовательского автора). **Git Branch Panel** в Explorer показывает активный аккаунт из `gh`, его имя и аватар, в том числе без открытой папки. Коммиты, HTTPS fetch/push и pull request всегда выполняются под вашим активным аккаунтом GitHub. Сообщение коммита вводит или подтверждает пользователь.
+Установщик проверяет и подключает GitHub CLI **первым шагом** в терминале — до загрузки и настройки профиля. При первом запуске `gh` открывает официальный вход GitHub в браузере; при повторном запуске в интерактивном терминале можно нажать `Enter`, чтобы оставить текущую сессию, или `2`, чтобы сразу войти в другой аккаунт, с проверкой необходимых прав токена. Установщик сразу записывает подтверждённые имя и GitHub noreply-адрес **вашего** аккаунта для новых терминалов (сохраняя отдельно заданного пользовательского автора). **Git Branch Panel** в Explorer показывает активный аккаунт из `gh`, его имя и аватар (или инициалы), в том числе без открытой папки, позволяет открыть профиль или текущий репозиторий/ветку на GitHub, переключить сохранённый аккаунт, отменить последний неотправленный commit без потери правок и восстановить удалённую неслитую ветку из резервной копии. Коммиты, HTTPS fetch/push и pull request всегда выполняются под вашим активным аккаунтом GitHub. Сообщение коммита вводит или подтверждает пользователь.
 
-Для выбора другого сохранённого аккаунта используйте `gh auth switch --hostname github.com`. Для проверяемого HTTPS push в Git Branch Panel требуется один HTTPS-адрес отправки на github.com.
+Для повторного подключения или смены аккаунта из терминала используйте `npm run github` (`workstation-setup github`) или `gh auth switch --hostname github.com`. Для проверяемого HTTPS push в Git Branch Panel требуется один HTTPS-адрес отправки на github.com.
 
 ## Проверки и документация
 
 | Команда | Проверка |
 | --- | --- |
+| `npm run github` | Подключение или смена аккаунта GitHub CLI и автора Git (`workstation-setup github`) |
 | `npm test` | Локальные Node-тесты |
 | `npm run test:bootstrap` | PowerShell и сценарии установки |
 | `npm run test:coverage` | Покрытие локальных тестов |
 | `npm run test:editor-tooling` | IntelliSense и импорт в настоящем VS Code |
-| `npm run doctor` | Диагностика установленного профиля |
+| `npm run doctor` | Диагностика установленного профиля и подключения GitHub |
 
 Подробности: [Настройки](docs/SETTINGS-GUIDE.md) · [Расширения](docs/EXTENSIONS.md) · [Установка и обновление](docs/SETUP-AUTOMATION.md) · [Диагностика](docs/TROUBLESHOOTING.md) · [Правила и навыки](docs/SKILLS.md)
 

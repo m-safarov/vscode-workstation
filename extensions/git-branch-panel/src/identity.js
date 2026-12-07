@@ -34,8 +34,14 @@ function identityFromSession(session) {
   if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(login) || !/^\d+$/.test(id)) return null;
   const name = String(session?.account?.name || '').replace(/[<>\r\n]/g, ' ').trim() || login;
   const avatar = session.account.avatarUrl;
-  const trustedAvatar = typeof avatar === 'string' && /^https:\/\/avatars\.githubusercontent\.com\/u\/\d+(?:\?v=\d+)?$/.test(avatar) &&
-    new URL(avatar).pathname === `/u/${id}`;
+  let trustedAvatar = false;
+  if (typeof avatar === 'string' && avatar) {
+    try {
+      const parsed = new URL(avatar);
+      trustedAvatar = parsed.protocol === 'https:' && parsed.hostname === 'avatars.githubusercontent.com' &&
+        !parsed.port && !parsed.username && !parsed.password && parsed.pathname === '/u/' + id;
+    } catch {}
+  }
   return { login, id, name, email: noreplyEmail(id, login), ...(trustedAvatar ? { avatarUrl: avatar } : {}) };
 }
 

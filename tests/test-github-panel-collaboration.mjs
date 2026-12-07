@@ -46,18 +46,21 @@ function makeTeamFixture(t) {
   return { base, remote, devA, devB };
 }
 
-function createPanel(repo, { language = 'en', token = 'gho_test_token', authentication, apiBase = null, commands = {}, confirmAnswer = undefined } = {}) {
+function createPanel(repo, { language = 'en', token = 'gho_test_token', authentication, apiBase = null, commands = {}, confirmAnswer = undefined, showQuickPick, showInputBox } = {}) {
   const messages = [];
   const prompts = [];
   const values = new Map();
+  const windowObj = {
+    async showWarningMessage(text, _options, button) {
+      prompts.push(text);
+      return confirmAnswer === undefined ? button : confirmAnswer;
+    },
+  };
+  if (showQuickPick) windowObj.showQuickPick = showQuickPick;
+  if (showInputBox) windowObj.showInputBox = showInputBox;
   const vscode = {
     env: { language },
-    window: {
-      async showWarningMessage(text, _options, button) {
-        prompts.push(text);
-        return confirmAnswer === undefined ? button : confirmAnswer;
-      },
-    },
+    window: windowObj,
     workspace: { workspaceFolders: [{ uri: { fsPath: repo } }], textDocuments: [] },
     commands: {
       async executeCommand(name, arg) {
@@ -668,10 +671,419 @@ test('Success messages with a link, a backup or kept changes are sticky; a plain
   const branchesSource = fs.readFileSync(path.join(panelRoot, 'src/actions/branches.js'), 'utf8');
   const report = vm.runInNewContext('(' + branchesSource.match(/function deletionReport[\s\S]*?\n}/)[0] + ')', { tr: (ru, en) => en });
   assert.equal(report(['old'], [], [], null).sticky, false, 'a plain deletion message leaves by itself');
-  assert.equal(report(['old'], [], [{ ref: 'refs/workstation-backup/old' }], null).sticky, true, 'a backup note stays');
+  assert.equal(report(['old'], [], [], null).action, undefined, 'a plain deletion message has no restore action');
+  const backedUp = report(['old'], [], [{ ref: 'refs/workstation-backup/old' }], null);
+  assert.equal(backedUp.sticky, true, 'a backup note stays');
+  assert.equal(backedUp.action, 'restoreBranch', 'a backup note attaches restoreBranch action');
+  assert.deepEqual(JSON.parse(JSON.stringify(backedUp.actionPayload)), { ref: 'refs/workstation-backup/old' });
   assert.equal(report(['old'], [], [], 'feature').sticky, true, 'a kept-changes note stays');
-  assert.match(branchesSource, /panel\.notice\(report\.level, report\.text, report\.sticky \? \{ sticky: true \} : \{\}\)/);
+  assert.match(
+    branchesSource,
+    /if \(report\.sticky\) extra\.sticky = true;\s*if \(report\.action\) extra\.action = report\.action;\s*if \(report\.actionPayload\) extra\.actionPayload = report\.actionPayload;\s*panel\.notice\(report\.level, report\.text, extra\);/,
+  );
   assert.match(branchesSource, /panel\.notice\('ok', text, kept \|\| restored === 'restored' \|\| restored === 'conflict' \? \{ sticky: true \} : \{\}\)/);
   assert.match(fs.readFileSync(path.join(panelRoot, 'src/actions/pull-requests.js'), 'utf8'), /\{ clear: \['prTitle', 'prBody'\], sticky: true \}/, 'the message with the Pull Request link stays');
   assert.match(fs.readFileSync(path.join(panelRoot, 'src/actions/commit-push.js'), 'utf8'), /Open a Pull Request in the section below\.`\), \{ sticky: true \}\)/);
+});
+
+test('view.js account card initials/error fallback, status dot, non-blocking openProfile, new buttons, and showNotice actionPayload dispatch', () => {
+  class El {
+    constructor(id, tag) {
+      this.id = id;
+      this.tag = tag;
+      this.children = [];
+      this.dataset = {};
+      this.value = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.tabIndex = -1;
+      this.className = '';
+      this.textContent = '';
+      this.attributes = {};
+      this.listeners = {};
+    }
+    set innerHTML(_v) { this.children = []; }
+    appendChild(c) { this.children.push(c); if (this.tag === 'select' && (this.children.length === 1 || c.selected)) this.value = c.value; }
+    append(...cs) { cs.forEach(c => this.appendChild(c)); }
+    addEventListener(n, fn) { this.listeners[n] = fn; }
+    setAttribute(n, v) { this.attributes[n] = String(v); }
+    removeAttribute(n) { delete this.attributes[n]; delete this[n]; }
+    closest(sel) {
+      if (sel === '[data-command]' && this.dataset.command) return this;
+      if (sel === '#repoToggle' && this.id === 'repoToggle') return this;
+      return null;
+    }
+    querySelector() { return new El('', 'span'); }
+    querySelectorAll(sel) { return this.children.flatMap(c => [c, ...c.querySelectorAll(sel)]).filter(c => c.tag === sel); }
+  }
+  const map = new Map();
+  const posted = [];
+  const docListeners = {};
+  const buttonIds = new Set(['commitButton', 'undoCommitButton', 'pushButton', 'syncButton', 'pullButton', 'newBranchButton', 'createPrButton', 'deleteButton', 'restoreBranchButton', 'openGitHubButton', 'noticeAction', 'signInAccountButton', 'switchAccountButton', 'retryAccountButton']);
+  const selectIds = new Set(['branchSelect', 'newBranchBase', 'pullSource', 'prHead', 'prBase', 'deleteScope']);
+  const doc = {
+    createElement: tag => new El('', tag),
+    getElementById: id => {
+      if (!map.has(id)) {
+        const tag = selectIds.has(id) ? 'select' : (buttonIds.has(id) ? 'button' : 'div');
+        const el = new El(id, tag);
+        if (id === 'openGitHubButton') el.dataset.command = 'openOnGitHub';
+        if (id === 'undoCommitButton') el.dataset.command = 'undoLastCommit';
+        if (id === 'restoreBranchButton') el.dataset.command = 'restoreBranch';
+        map.set(id, el);
+      }
+      return map.get(id);
+    },
+    querySelectorAll: sel => {
+      if (sel.includes('button')) return [...map.values()].filter(el => el.tag === 'button' || el.tag === 'select' || el.tag === 'input' || el.tag === 'textarea');
+      return [];
+    },
+    addEventListener: (n, fn) => { docListeners[n] = fn; },
+    visibilityState: 'visible',
+  };
+  let messageHandler = null;
+  const ctx = {
+    document: doc,
+    UI: ENGLISH,
+    acquireVsCodeApi: () => ({ postMessage: m => posted.push(JSON.parse(JSON.stringify(m))) }),
+    window: { addEventListener: (e, fn) => { if (e === 'message') messageHandler = fn; } },
+    setInterval() {},
+    JSON, Object, Array, Map, Set, Boolean, String,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(panelRoot, 'src/webview/view.js'), 'utf8'), ctx);
+
+  const avatar = doc.getElementById('accountAvatar');
+  const initials = doc.getElementById('accountInitials');
+  const statusDot = doc.getElementById('accountStatusDot');
+  const profile = doc.getElementById('accountProfile');
+
+  // 1. Initials fallback when avatarUrl is absent + status dot visible
+  messageHandler({ data: { type: 'account', unavailable: false, account: { login: 'monalisa', name: 'Mona Lisa' } } });
+  assert.equal(avatar.hidden, true);
+  assert.equal(initials.hidden, false);
+  assert.equal(initials.textContent, 'ML');
+  assert.equal(statusDot.hidden, false);
+  assert.equal(profile.className, 'account-profile clickable');
+  assert.equal(profile.tabIndex, 0);
+
+  // Single-word login fallback when name is absent
+  messageHandler({ data: { type: 'account', unavailable: false, account: { login: 'octocat', name: '' } } });
+  assert.equal(initials.textContent, 'OC');
+  assert.equal(initials.hidden, false);
+
+  // 2. Avatar present initially, then falls back to initials on image 'error' event
+  const avatarUrl = 'https://avatars.githubusercontent.com/u/4242?v=4&s=64';
+  messageHandler({ data: { type: 'account', unavailable: false, account: { login: 'monalisa', name: 'Mona Lisa', avatarUrl } } });
+  assert.equal(avatar.hidden, false);
+  assert.equal(avatar.src, avatarUrl);
+  assert.equal(initials.hidden, true);
+  assert.equal(initials.textContent, 'ML');
+  avatar.listeners.error();
+  assert.equal(avatar.hidden, true, 'avatar hides on load error');
+  assert.equal(initials.hidden, false, 'initials reveal on avatar load error');
+
+  // 3. Clicking and pressing Enter / Space on #accountProfile posts openProfile WITHOUT locking UI (busy stays false)
+  const baseState = (overrides = {}) => ({
+    root: '/tmp/repo', isRepo: true, branch: 'main', repoName: 'acme/app',
+    remote: 'https://github.com/acme/app.git', isGitHub: true, defaultBranch: 'main',
+    upstream: 'origin/main', upstreamRemote: 'origin', upstreamBranch: 'main',
+    branches: [{ name: 'main', isLocal: true, isRemote: true, isCurrent: true, isDefault: true }],
+    backupRefs: [], changedFiles: [], conflicts: [],
+    mergeInProgress: false, rebaseInProgress: false, hasCommits: true, remoteBranchExists: true,
+    ahead: 0, behind: 0, canUndoCommit: false, busy: false, error: null,
+    ...overrides,
+  });
+  messageHandler({ data: { type: 'state', state: baseState({ ahead: 1, canUndoCommit: true }) } });
+  posted.length = 0;
+  profile.listeners.click();
+  let enterPrevented = false;
+  profile.listeners.keydown({ key: 'Enter', preventDefault() { enterPrevented = true; } });
+  let spacePrevented = false;
+  profile.listeners.keydown({ key: ' ', preventDefault() { spacePrevented = true; } });
+  assert.equal(enterPrevented, true);
+  assert.equal(spacePrevented, true);
+  assert.deepEqual(posted, [
+    { command: 'openProfile', login: 'monalisa' },
+    { command: 'openProfile', login: 'monalisa' },
+    { command: 'openProfile', login: 'monalisa' },
+  ]);
+  assert.equal(doc.getElementById('undoCommitButton').disabled, false, 'openProfile must not lock UI controls as busy');
+
+  // 4. Signed-out / unavailable states hide status dot and disable clickable profile
+  messageHandler({ data: { type: 'account', account: null, unavailable: false } });
+  assert.equal(statusDot.hidden, true);
+  assert.equal(initials.hidden, true);
+  assert.equal(profile.tabIndex, -1);
+  assert.equal(profile.className, 'account-profile');
+  posted.length = 0;
+  profile.listeners.click();
+  assert.deepEqual(posted, [], 'clicking signed-out profile posts nothing');
+
+  messageHandler({ data: { type: 'account', account: null, unavailable: true } });
+  assert.equal(statusDot.hidden, true);
+
+  // 5. #openGitHubButton, #undoCommitButton, and #restoreBranchButton visibility + count + click dispatch
+  const openGhBtn = doc.getElementById('openGitHubButton');
+  const undoBtn = doc.getElementById('undoCommitButton');
+  const restoreBtn = doc.getElementById('restoreBranchButton');
+
+  messageHandler({ data: { type: 'state', state: baseState({ isGitHub: false, ahead: 0, canUndoCommit: false, backupRefs: [] }) } });
+  assert.equal(openGhBtn.hidden, true);
+  assert.equal(undoBtn.hidden, true);
+  assert.equal(restoreBtn.hidden, true);
+
+  messageHandler({
+    data: {
+      type: 'state',
+      state: baseState({
+        isGitHub: true,
+        ahead: 0,
+        canUndoCommit: true,
+        backupRefs: [
+          { ref: 'refs/workstation-backup/feat/a-20260101T000000', name: 'feat/a-20260101T000000', sha: 'a'.repeat(40) },
+          { ref: 'refs/workstation-backup/feat/b-20260101T000001', name: 'feat/b-20260101T000001', sha: 'b'.repeat(40) },
+        ],
+      }),
+    },
+  });
+  assert.equal(openGhBtn.hidden, false);
+  assert.equal(undoBtn.hidden, false);
+  assert.equal(undoBtn.disabled, false);
+  assert.equal(restoreBtn.hidden, false);
+  assert.equal(restoreBtn.disabled, false);
+  assert.equal(restoreBtn.textContent, 'Restore branch (2)');
+
+  posted.length = 0;
+  docListeners.click({ target: openGhBtn, stopPropagation() {} });
+  assert.deepEqual(posted.at(-1), { command: 'openOnGitHub' });
+
+  messageHandler({ data: { type: 'state', state: baseState({ canUndoCommit: true, backupRefs: [{ ref: 'refs/workstation-backup/x', name: 'x', sha: 'a'.repeat(40) }] }) } });
+  docListeners.click({ target: undoBtn, stopPropagation() {} });
+  assert.deepEqual(posted.at(-1), { command: 'undoLastCommit' });
+
+  messageHandler({ data: { type: 'state', state: baseState({ backupRefs: [{ ref: 'refs/workstation-backup/x', name: 'x', sha: 'a'.repeat(40) }] }) } });
+  docListeners.click({ target: restoreBtn, stopPropagation() {} });
+  assert.deepEqual(posted.at(-1), { command: 'restoreBranch' });
+
+  // 6. showNotice actionPayload serialization + click dispatch + malformed JSON resilience
+  const backupRef = 'refs/workstation-backup/feat/demo-20260101T000000';
+  messageHandler({ data: { type: 'state', state: baseState() } });
+  messageHandler({
+    data: {
+      type: 'notice',
+      level: 'ok',
+      text: 'Deleted: feat/demo.',
+      sticky: true,
+      action: 'restoreBranch',
+      actionPayload: { ref: backupRef },
+    },
+  });
+  const noticeAction = doc.getElementById('noticeAction');
+  assert.equal(noticeAction.hidden, false);
+  assert.equal(noticeAction.textContent, 'Restore branch');
+  assert.equal(noticeAction.dataset.command, 'restoreBranch');
+  assert.equal(noticeAction.dataset.payload, JSON.stringify({ ref: backupRef }));
+  docListeners.click({ target: noticeAction, stopPropagation() {} });
+  assert.deepEqual(posted.at(-1), { command: 'restoreBranch', ref: backupRef });
+
+  // Corrupted payload JSON still dispatches command cleanly without throwing
+  messageHandler({ data: { type: 'state', state: baseState() } });
+  noticeAction.dataset.payload = '{not-json';
+  docListeners.click({ target: noticeAction, stopPropagation() {} });
+  assert.deepEqual(posted.at(-1), { command: 'restoreBranch' });
+});
+
+test('undoLastCommit soft-resets an unpushed commit preserving file edits and refuses pushed, root, and merge commits', async t => {
+  const f = makeTeamFixture(t);
+  const panel = createPanel(f.devA);
+
+  // Create and push a second non-root commit so we exercise the already-pushed guard specifically
+  fs.writeFileSync(path.join(f.devA, 'pushed.ts'), 'export const pushed = true;\n');
+  git(f.devA, 'add', 'pushed.ts');
+  git(f.devA, 'commit', '-m', 'chore: pushed baseline');
+  git(f.devA, 'push', 'origin', 'main');
+
+  // 1. Already pushed non-root commit (ahead === 0 with remote) is refused
+  const initialHead = git(f.devA, 'rev-parse', 'HEAD');
+  await panel.send({ command: 'refresh' });
+  assert.equal(panel.lastState().ahead, 0);
+  assert.equal(panel.lastState().canUndoCommit, false);
+  await panel.send({ command: 'undoLastCommit' });
+  assert.ok(panel.notices('error').some(n => /already pushed/i.test(n.text)));
+  assert.equal(git(f.devA, 'rev-parse', 'HEAD'), initialHead);
+
+  // 2. Unpushed commit: declining confirmation leaves HEAD unchanged; accepting runs git reset --soft HEAD~1 keeping all edits
+  fs.writeFileSync(path.join(f.devA, 'app.tsx'), 'export default function App() { return <main>v2</main>; }\n');
+  fs.writeFileSync(path.join(f.devA, 'draft.ts'), 'export const draft = 123;\n');
+  git(f.devA, 'add', '.');
+  git(f.devA, 'commit', '-m', 'feat: draft work');
+  const draftHead = git(f.devA, 'rev-parse', 'HEAD');
+
+  await panel.send({ command: 'refresh' });
+  assert.equal(panel.lastState().ahead, 1);
+  assert.equal(panel.lastState().canUndoCommit, true);
+
+  const declinedPanel = createPanel(f.devA, { confirmAnswer: null });
+  await declinedPanel.send({ command: 'undoLastCommit' });
+  assert.equal(git(f.devA, 'rev-parse', 'HEAD'), draftHead, 'declining confirmation keeps commit intact');
+  assert.match(declinedPanel.prompts[0], /feat: draft work/);
+
+  await panel.send({ command: 'undoLastCommit' });
+  assert.equal(git(f.devA, 'rev-parse', 'HEAD'), initialHead, 'HEAD moves back one commit');
+  assert.equal(fs.readFileSync(path.join(f.devA, 'app.tsx'), 'utf8'), 'export default function App() { return <main>v2</main>; }\n');
+  assert.equal(fs.readFileSync(path.join(f.devA, 'draft.ts'), 'utf8'), 'export const draft = 123;\n');
+  assert.match(git(f.devA, 'status', '--porcelain'), /M\s+app\.tsx/);
+  assert.match(git(f.devA, 'status', '--porcelain'), /A\s+draft\.ts/);
+  assert.ok(panel.notices('ok').some(n => /undone/i.test(n.text)));
+  assert.equal(panel.lastState().canUndoCommit, false);
+
+  // Clean working tree before merge commit test
+  git(f.devA, 'reset', '--hard', 'HEAD');
+  git(f.devA, 'clean', '-fd');
+
+  // 3. Unpushed merge commit is refused
+  git(f.devA, 'switch', '-c', 'side');
+  fs.writeFileSync(path.join(f.devA, 'side.txt'), 'side\n');
+  git(f.devA, 'add', 'side.txt');
+  git(f.devA, 'commit', '-m', 'feat: side');
+  git(f.devA, 'switch', 'main');
+  fs.writeFileSync(path.join(f.devA, 'main-only.txt'), 'main\n');
+  git(f.devA, 'add', 'main-only.txt');
+  git(f.devA, 'commit', '-m', 'chore: main');
+  git(f.devA, 'merge', '--no-ff', 'side', '-m', 'Merge branch side');
+  const mergeHead = git(f.devA, 'rev-parse', 'HEAD');
+
+  await panel.send({ command: 'undoLastCommit' });
+  assert.ok(panel.notices('error').some(n => /merge commit/i.test(n.text)));
+  assert.equal(git(f.devA, 'rev-parse', 'HEAD'), mergeHead);
+
+  // 4. Root commit in a local-only repository is refused; a second local commit can be undone
+  const localOnly = fs.mkdtempSync(path.join(os.tmpdir(), 'github-panel-root-undo-'));
+  t.after(() => fs.rmSync(localOnly, { recursive: true, force: true }));
+  git(localOnly, 'init', '-b', 'main');
+  git(localOnly, 'config', 'user.name', 'Local Dev');
+  git(localOnly, 'config', 'user.email', 'local@example.invalid');
+  fs.writeFileSync(path.join(localOnly, 'index.ts'), 'export const v = 1;\n');
+  git(localOnly, 'add', '.');
+  git(localOnly, 'commit', '-m', 'chore: root');
+  const rootHead = git(localOnly, 'rev-parse', 'HEAD');
+
+  const localPanel = createPanel(localOnly);
+  await localPanel.send({ command: 'refresh' });
+  assert.equal(localPanel.lastState().canUndoCommit, false);
+  await localPanel.send({ command: 'undoLastCommit' });
+  assert.ok(localPanel.notices('error').some(n => /root commit/i.test(n.text)));
+  assert.equal(git(localOnly, 'rev-parse', 'HEAD'), rootHead);
+
+  fs.writeFileSync(path.join(localOnly, 'index.ts'), 'export const v = 2;\n');
+  git(localOnly, 'add', '.');
+  git(localOnly, 'commit', '-m', 'feat: second');
+  await localPanel.send({ command: 'refresh' });
+  assert.equal(localPanel.lastState().canUndoCommit, true);
+  await localPanel.send({ command: 'undoLastCommit' });
+  assert.equal(git(localOnly, 'rev-parse', 'HEAD'), rootHead);
+  assert.equal(fs.readFileSync(path.join(localOnly, 'index.ts'), 'utf8'), 'export const v = 2;\n');
+});
+
+test('restoreBranch recreates deleted unmerged branches at exact backup SHA, cleans refs, handles collisions, and exposes persistent backupRefs', async t => {
+  const f = makeTeamFixture(t);
+  const mainSha = git(f.devA, 'rev-parse', 'HEAD');
+
+  // 1. Delete unmerged branch -> sticky notice with actionPayload.ref + persistent state.backupRefs -> 1-click restore
+  git(f.devA, 'switch', '-c', 'feat/recover');
+  fs.writeFileSync(path.join(f.devA, 'recover.ts'), 'export const recovered = true;\n');
+  git(f.devA, 'add', 'recover.ts');
+  git(f.devA, 'commit', '-m', 'feat: recover me');
+  const recoverSha = git(f.devA, 'rev-parse', 'HEAD');
+  git(f.devA, 'switch', 'main');
+
+  const panel = createPanel(f.devA);
+  await panel.send({ command: 'deleteBranches', branches: ['feat/recover'], scope: 'local' });
+  assert.throws(() => git(f.devA, 'rev-parse', '--verify', 'refs/heads/feat/recover'));
+
+  const deleteNotice = panel.notices('ok').at(-1);
+  assert.equal(deleteNotice.sticky, true);
+  assert.equal(deleteNotice.action, 'restoreBranch');
+  assert.match(deleteNotice.actionPayload?.ref || '', /^refs\/workstation-backup\/feat\/recover-/);
+  const backupRef = deleteNotice.actionPayload.ref;
+
+  assert.equal(panel.lastState().backupRefs.length, 1);
+  assert.equal(panel.lastState().backupRefs[0].ref, backupRef);
+  assert.equal(panel.lastState().backupRefs[0].sha, recoverSha);
+
+  await panel.send({ command: 'restoreBranch', ref: backupRef });
+  assert.equal(git(f.devA, 'rev-parse', 'refs/heads/feat/recover'), recoverSha, 'restored branch points at exact backed-up commit SHA');
+  assert.throws(() => git(f.devA, 'rev-parse', '--verify', backupRef), 'consumed backup ref is removed');
+  assert.deepEqual(panel.lastState().backupRefs, []);
+
+  // 2. Collision without showInputBox -> auto-suffixes <name>-restored without overwriting existing branch
+  git(f.devA, 'switch', '-c', 'feat/collide');
+  fs.writeFileSync(path.join(f.devA, 'collide1.ts'), 'export const c = 1;\n');
+  git(f.devA, 'add', 'collide1.ts');
+  git(f.devA, 'commit', '-m', 'feat: collide v1');
+  const collideSha1 = git(f.devA, 'rev-parse', 'HEAD');
+  git(f.devA, 'switch', 'main');
+
+  await panel.send({ command: 'deleteBranches', branches: ['feat/collide'], scope: 'local' });
+  git(f.devA, 'branch', 'feat/collide', 'main');
+  await panel.send({ command: 'restoreBranch' });
+  assert.equal(git(f.devA, 'rev-parse', 'refs/heads/feat/collide'), mainSha, 'existing branch stays untouched');
+  assert.equal(git(f.devA, 'rev-parse', 'refs/heads/feat/collide-restored'), collideSha1, 'auto-suffixed branch gets backed-up SHA');
+  assert.deepEqual(panel.lastState().backupRefs, []);
+
+  // 3. Collision with showInputBox -> cancel keeps backup, custom name restores cleanly
+  git(f.devA, 'switch', 'feat/collide');
+  fs.writeFileSync(path.join(f.devA, 'collide2.ts'), 'export const c = 2;\n');
+  git(f.devA, 'add', 'collide2.ts');
+  git(f.devA, 'commit', '-m', 'feat: collide v2');
+  const collideSha2 = git(f.devA, 'rev-parse', 'HEAD');
+  git(f.devA, 'switch', 'main');
+
+  await panel.send({ command: 'deleteBranches', branches: ['feat/collide'], scope: 'local' });
+  git(f.devA, 'branch', 'feat/collide', 'main');
+
+  const inputPrompts = [];
+  const cancelInputPanel = createPanel(f.devA, {
+    showInputBox: async opts => { inputPrompts.push(opts); return undefined; },
+  });
+  await cancelInputPanel.send({ command: 'restoreBranch' });
+  assert.equal(inputPrompts.length, 1);
+  assert.equal(inputPrompts[0].value, 'feat/collide-restored-2');
+  assert.equal(cancelInputPanel.lastState().backupRefs.length, 1, 'cancelling showInputBox preserves backup ref');
+
+  const customInputPanel = createPanel(f.devA, {
+    showInputBox: async () => 'feat/collide-custom',
+  });
+  await customInputPanel.send({ command: 'restoreBranch' });
+  assert.equal(git(f.devA, 'rev-parse', 'refs/heads/feat/collide-custom'), collideSha2);
+  assert.deepEqual(customInputPanel.lastState().backupRefs, []);
+
+  // 4. Multiple backups + QuickPick (cancel preserves both, selecting one restores only that branch)
+  for (const [branch, file] of [['feat/one', 'one.ts'], ['feat/two', 'two.ts']]) {
+    git(f.devA, 'switch', '-c', branch);
+    fs.writeFileSync(path.join(f.devA, file), `export const x = '${branch}';\n`);
+    git(f.devA, 'add', file);
+    git(f.devA, 'commit', '-m', `feat: ${branch}`);
+    git(f.devA, 'switch', 'main');
+  }
+  const shaTwo = git(f.devA, 'rev-parse', 'refs/heads/feat/two');
+  await panel.send({ command: 'deleteBranches', branches: ['feat/one', 'feat/two'], scope: 'local' });
+  assert.equal(panel.lastState().backupRefs.length, 2);
+
+  const quickPickPanelCancel = createPanel(f.devA, { showQuickPick: async () => undefined });
+  await quickPickPanelCancel.send({ command: 'restoreBranch' });
+  assert.equal(quickPickPanelCancel.lastState().backupRefs.length, 2);
+
+  let pickedItems = [];
+  const quickPickPanel = createPanel(f.devA, {
+    showQuickPick: async items => {
+      pickedItems = items;
+      return items.find(item => item.label === 'feat/two');
+    },
+  });
+  await quickPickPanel.send({ command: 'restoreBranch' });
+  assert.equal(pickedItems.length, 2);
+  assert.equal(git(f.devA, 'rev-parse', 'refs/heads/feat/two'), shaTwo);
+  assert.equal(quickPickPanel.lastState().backupRefs.length, 1);
 });

@@ -336,11 +336,57 @@ select {
   align-items: center;
   gap: 8px;
   min-height: 34px;
-  padding: 2px 2px 6px;
+  padding: 3px 2px 7px;
   margin-bottom: 8px;
   border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, rgba(128,128,128,0.18));
 }
-.account-avatar { flex: 0 0 24px; border-radius: 50%; }
+.account-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  border-radius: 5px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  transition: background 0.12s ease;
+}
+.account-profile.clickable { cursor: pointer; }
+.account-profile.clickable:hover { background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.06)); }
+.account-profile.clickable:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: 1px; }
+.account-profile:not(.clickable) .account-avatar-wrap { display: none; }
+.account-avatar-wrap { position: relative; width: 28px; height: 28px; flex: 0 0 28px; }
+.account-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  border: 1px solid rgba(128,128,128,0.28);
+}
+.account-initials {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--vscode-button-secondaryBackground, rgba(128,128,128,0.28));
+  color: var(--vscode-foreground);
+  border: 1px solid rgba(128,128,128,0.28);
+}
+.account-status-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4caf50;
+  border: 2px solid var(--vscode-sideBar-background, #1e1e1e);
+}
 .account-label { flex: 1; min-width: 0; line-height: 1.3; }
 .account-label strong, .account-handle { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-handle { color: var(--vscode-descriptionForeground); font-size: 0.9em; }
