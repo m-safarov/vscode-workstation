@@ -40,12 +40,12 @@ async function run() {
       return [];
     }
   }
-  async function open(name, line) {
+  async function open(name, line, cursorColumn = line.length) {
     const document = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder, name));
     const editor = await vscode.window.showTextDocument(document);
     const text = 'export {};\n' + line + '\n// next line';
     await editor.edit(edit => edit.replace(new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), text));
-    editor.selection = new vscode.Selection(1, line.length, 1, line.length);
+    editor.selection = new vscode.Selection(1, cursorColumn, 1, cursorColumn);
     await vscode.commands.executeCommand('hideSuggestWidget');
     await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
     return document;
@@ -69,6 +69,9 @@ async function run() {
   }
   try {
     await vscode.extensions.getExtension('vscode.typescript-language-features').activate();
+    const stability = vscode.extensions.getExtension('workstation.stability-helper');
+    assert.ok(stability, 'workstation.stability-helper is installed for auto-import checks');
+    await stability.activate();
     for (const [name, prefix, symbol, source] of [
       ['schema.tsx', 'z', 'z', 'zod'],
       ['component.jsx', 'useSta', 'useState', 'react'],
@@ -119,8 +122,12 @@ async function run() {
     await vscode.commands.executeCommand('leaveSnippet');
     await vscode.commands.executeCommand('hideSuggestWidget');
     report('node.mjs: log snippet ranks #1 without mid-word DOM noise and Enter expands console.log()');
-    const pbkdfDoc = await open('node.mjs', 'pbkdf2Sync("secret", "salt", 1_000_000, 64, "sha512")');
-    vscode.window.activeTextEditor.selection = new vscode.Selection(1, 'pbkdf2Sync'.length, 1, 'pbkdf2Sync'.length);
+    const pbkdfCol = 'pbkdf2Sync'.length;
+    const pbkdfDoc = await open('node.mjs', 'pbkdf2Sync("secret", "salt", 1_000_000, 64, "sha512")', pbkdfCol);
+    await waitFor(async () => {
+      const list = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', pbkdfDoc.uri, new vscode.Position(1, pbkdfCol));
+      return list?.items.some(item => (item.label?.label || item.label) === 'pbkdf2Sync');
+    }, 'Node.js completion provider indexes pbkdf2Sync');
     await accept('pbkdf2Sync', 'node:crypto');
     await waitFor(() => /^import\s*\{\s*pbkdf2Sync\s*\}\s*from\s*["']node:crypto["']/m.test(pbkdfDoc.getText()),
       'Enter inserts node:crypto import for pbkdf2Sync', 8000);
